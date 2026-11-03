@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Optional
 from utils.hashing import hash_file
 from utils.db import Database
-from ftplib import FTP, error_perm
+from ftplib import FTP_TLS, error_perm
 
 from utils.config import server_config
 
@@ -40,10 +40,11 @@ class FtpClient:
         self.password = password or str(cfg.get("ftp_pass", ""))
         self.db = Database()
 
-    def connect(self) -> FTP:
-        ftp = FTP()
+    def connect(self) -> FTP_TLS:
+        ftp = FTP_TLS()
         ftp.connect(self.host, self.port, timeout=30)
         ftp.login(self.user, self.password)
+        ftp.prot_p()
         return ftp
 
     def __enter__(self):
@@ -57,7 +58,7 @@ class FtpClient:
             self._ftp.close()
 
     @staticmethod
-    def ensure_remote_dir(ftp: FTP, remote_dir: str) -> None:
+    def ensure_remote_dir(ftp: FTP_TLS, remote_dir: str) -> None:
         """逐级创建远程目录（目录已存在时不报错）。"""
         current = ""
         for part in _split_remote_dir(remote_dir):
@@ -105,4 +106,4 @@ if __name__ == "__main__":
     print("FTP 上传工具。请在自己的代码中调用 FtpClient，例如：")
     print("    from utils.ftp import FtpClient")
     print("    with FtpClient() as ftp:")
-    print("        ftp.upload_dir(ftp, Path(r'D:/data'), '/oct/mk2/asset')")
+    print("        ftp.upload_dir(Path(r'D:/data'), '/oct/mk2/asset')")
