@@ -31,7 +31,7 @@ class FTPSessionReuseFTP_TLS(ftplib.FTP_TLS):
             conn = self.context.wrap_socket(
                 conn,
                 server_hostname=self.host,
-                session=self.sock.session,  # 关键：复用控制连接会话
+                session=self.sock.session,
             )
         return conn, size
 
