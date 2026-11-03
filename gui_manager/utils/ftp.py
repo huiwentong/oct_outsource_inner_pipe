@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import ftplib
+import ssl
 from pathlib import Path
 from typing import Optional
 from utils.hashing import hash_file
@@ -13,6 +15,25 @@ def _split_remote_dir(remote_dir: str) -> list[str]:
     """把远程路径拆成逐级目录列表，便于逐层创建。"""
     parts = remote_dir.replace("\\", "/").split("/")
     return [p for p in parts if p]
+
+
+class FTPSessionReuseFTP_TLS(ftplib.FTP_TLS):
+    """支持 TLS 会话复用的 FTPS 客户端。
+
+    某些 FTPS 服务器会要求数据连接复用控制连接的 TLS 会话，
+    否则上传/下载时会报：
+        522 SSL connection failed: session reuse required
+    """
+
+    def ntransfercmd(self, cmd, rest=None):
+        conn, size = ftplib.FTP.ntransfercmd(self, cmd, rest)
+        if self._prot_p:
+            conn = self.context.wrap_socket(
+                conn,
+                server_hostname=self.host,
+                session=self.sock.session,  # 关键：复用控制连接会话
+            )
+        return conn, size
 
 
 class FtpClient:
@@ -40,8 +61,8 @@ class FtpClient:
         self.password = password or str(cfg.get("ftp_pass", ""))
         self.db = Database()
 
-    def connect(self) -> FTP_TLS:
-        ftp = FTP_TLS()
+    def connect(self) -> FTPSessionReuseFTP_TLS:
+        ftp = FTPSessionReuseFTP_TLS()
         ftp.connect(self.host, self.port, timeout=30)
         ftp.login(self.user, self.password)
         ftp.prot_p()
@@ -58,7 +79,7 @@ class FtpClient:
             self._ftp.close()
 
     @staticmethod
-    def ensure_remote_dir(ftp: FTP_TLS, remote_dir: str) -> None:
+    def ensure_remote_dir(ftp: FTPSessionReuseFTP_TLS, remote_dir: str) -> None:
         """逐级创建远程目录（目录已存在时不报错）。"""
         current = ""
         for part in _split_remote_dir(remote_dir):
@@ -84,7 +105,6 @@ class FtpClient:
             print(f"上传: {local_path} -> {remote_path}")
             self._ftp.storbinary(f"STOR {remote_path}", fh)
         return checksum
-
 
     def upload_dir(self, local_dir: Path, remote_dir: str) -> None:
         """递归上传本地目录到远程目录。"""
