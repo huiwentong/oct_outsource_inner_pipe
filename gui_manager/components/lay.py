@@ -15,6 +15,7 @@ from utils.usd import usd_deps
 
 RIG_TYPES = {"CH", "PROP"}
 USD_TYPES = {"ASB", "ENV"}
+SKIP_STATUS = {"omt": "作废", "hld": "暂停"}  # 这些状态的 link 资产不发包
 PICKER_ROOT = Path("W:/projects/lib/Ani_lib/MG_picker")
 
 # 当前存活的 lay / ani 组件, 供 "应用到全部" 同步 nemo 勾选
@@ -204,7 +205,11 @@ class LayComponent(StepComponent):
         assets = shot_assets(self.entity, self.project)  # 镜头资产 + 所属场次资产
         if not assets:
             self.notes.append(f'{self.entity} 及其场次在 Shotgun 上都没有关联资产')
-        for name, asset_type, from_sequence in assets:
+        skipped = []
+        for name, asset_type, from_sequence, status in assets:
+            if status in SKIP_STATUS:
+                skipped.append(f'{name} ({SKIP_STATUS[status]})')
+                continue
             files, notes = collect_asset(name, asset_type, self.project)
             self._add(files)
             self.notes += [f'(场次资产) {n}' for n in notes] if from_sequence else notes
@@ -212,6 +217,8 @@ class LayComponent(StepComponent):
                 self._rig_assets.append(name)
                 if files:  # 没有 rig 文件就没有 default_path.json, picker 单独发过去落不了盘
                     self._add_picker(name, asset_type, entity_root(next(iter(files))))
+        if skipped:  # 合并成一条放最后, 避免挤掉缺文件等提示
+            self.notes.append(f"已跳过: {', '.join(skipped)}")
 
     def _add_picker(self, name: str, asset_type: str, root: tuple[str, str] | None):
         """把资产的 MG picker 目录加入上传清单, 放到它的 rig 目录下; 道具一般不做 picker, 只提示角色缺失.
