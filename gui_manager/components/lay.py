@@ -107,7 +107,7 @@ def collect_asset(name: str, asset_type: str, project: str) -> tuple[frozenset[s
 
 @lru_cache(maxsize=None)
 def collect_nemo(name: str, project: str) -> tuple[frozenset[str], tuple[str, ...]]:
-    """收集资产的 nemo 绑定 (rigging_nemo / rigging_nemo_low); 没有发布的只提示, 不阻止发包.
+    """收集角色的 nemo 绑定及同级 sourceimages / data 依赖; 没有发布的只提示, 不阻止发包.
 
     Args:
         name (str): 资产名
@@ -124,7 +124,10 @@ def collect_nemo(name: str, project: str) -> tuple[frozenset[str], tuple[str, ..
             notes.append(f"{note}, 已跳过")
             continue
         nemo_dir = v_dir.parent / strip_version(v_dir.name)
-        files |= _existing([nemo_dir / f"{name}.ma", nemo_dir / "sourceimages"], notes, f"{name} {task}")
+        files |= _existing(
+            [nemo_dir / f"{name}.ma", nemo_dir / "sourceimages", nemo_dir / "data"],
+            notes, f"{name} {task}",
+        )
     return frozenset(files), tuple(notes)
 
 
@@ -214,7 +217,8 @@ class LayComponent(StepComponent):
             self._add(files)
             self.notes += [f'(场次资产) {n}' for n in notes] if from_sequence else notes
             if asset_type in RIG_TYPES:
-                self._rig_assets.append(name)
+                if asset_type == "CH":  # nemo 只收角色, 道具不查询也不提示缺失
+                    self._rig_assets.append(name)
                 if files:  # 没有 rig 文件就没有 default_path.json, picker 单独发过去落不了盘
                     self._add_picker(name, asset_type, entity_root(next(iter(files))))
         if skipped:  # 合并成一条放最后, 避免挤掉缺文件等提示
@@ -292,7 +296,7 @@ class LayComponent(StepComponent):
         self.custom_frame = QtWidgets.QFrame()
         v_lay = QtWidgets.QVBoxLayout(self.custom_frame)
         _LIVE[id(self)] = self
-        self.nemo_box = nemo_box = QtWidgets.QCheckBox('同时收集 nemo 绑定 (角色 / 道具, 没有 nemo 发布的会跳过)')
+        self.nemo_box = nemo_box = QtWidgets.QCheckBox('同时收集 nemo 绑定及 data 依赖 (仅角色, 没有 nemo 发布的会跳过)')
         nemo_box.toggled.connect(self._toggle_nemo)
         apply_all = QtWidgets.QPushButton('应用到全部')
         apply_all.setToolTip('把本行的 nemo 勾选状态同步到所有 Layout / 动画任务')
