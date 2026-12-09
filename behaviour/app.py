@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, Response, Request
+from fastapi import Depends, FastAPI, HTTPException, Response, Request
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from collections.abc import AsyncIterable
 from . import logger
@@ -8,13 +8,12 @@ from behaviour.utils.pipeline import Pipeline
 from behaviour.utils.queueevent import make_event, Event
 from dataclasses import asdict
 import requests
-import traceback
 import hmac
 import hashlib
 import time
 import secrets
 import base64
-from typing import Optional
+from typing import Annotated, Optional
 import json
 from pydantic import BaseModel
 import httpx
@@ -58,7 +57,10 @@ def _fetch_users() -> dict[str, dict]:
         raise HTTPException(status_code=503, detail="auth service unavailable")
     try:
         data = resp.json()
-        return {u["name"]: u for u in data}
+        users = data.get("users") if isinstance(data, dict) else data
+        if not isinstance(users, list):
+            raise ValueError("users field must be a list")
+        return {u["name"]: u for u in users}
     except (ValueError, KeyError, TypeError):
         logger.exception("get_user 上游返回结构不符合预期")
         raise HTTPException(status_code=502, detail="auth service bad response")
@@ -244,16 +246,23 @@ def issue_token(req: TokenRequest, request: Request):
 
 
 
-@app.get("/items/stream", response_class=EventSourceResponse)
-async def stream_items(request: Request, vendor: str, token: str) -> AsyncIterable[ServerSentEvent]:
+def _authorize_stream(vendor: str, token: str) -> str:
     verified = verify_token(token)
     if verified["sub"] != vendor:
         raise HTTPException(status_code=403, detail="token does not match vendor")
 
     if vendor in vendor_sse:
         raise HTTPException(status_code=409, detail="vendor already has an active SSE connection, please contact support if you need multiple connections")
-    
+
     vendor_sse.add(vendor)
+    return vendor
+
+
+@app.get("/items/stream", response_class=EventSourceResponse)
+async def stream_items(
+    request: Request,
+    vendor: Annotated[str, Depends(_authorize_stream)],
+) -> AsyncIterable[ServerSentEvent]:
 
     try:
         while True:
@@ -276,8 +285,7 @@ async def stream_items(request: Request, vendor: str, token: str) -> AsyncIterab
             )
         
     except Exception:
-        vendor_sse.remove(vendor)
-        logger.exception("SSE send event failed for vendor=%s" + traceback.format_exc(), vendor)
-        
-    
-        
+        logger.exception("SSE send event failed for vendor=%s", vendor)
+    finally:
+        vendor_sse.discard(vendor)
+
