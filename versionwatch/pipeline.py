@@ -255,10 +255,11 @@ class Pipeline:
                             'vendors': vendors,
                             'event_type': ev.event_type.value,
                             'checksum': ev.checksum,
-                            'timestamp': time.time()
+                            'timestamp': int(time.time())
                             }
                     )
-
+                    if query.status_code == 422:
+                        logger.error("422 body: %s", query.text)
                     query.raise_for_status()
                     ret = query.json()
                     if ret.get("status") == "queued":
