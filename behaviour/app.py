@@ -216,7 +216,7 @@ def observe_oct(data: OberserveOctData):
             detail="创建事件失败",
         )
 
-    queue.put_nowait(dataraw)
+    stream_queue.put_nowait(dataraw)
 
     return {
         "status": "queued",
