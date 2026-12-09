@@ -75,7 +75,7 @@ class OberserveOctData(BaseModel):
     rel_path: str
     vendors: list[str]
     event_type: str
-    checksum: str
+    checksum: Optional[str] = None
     timestamp: int
 
 
