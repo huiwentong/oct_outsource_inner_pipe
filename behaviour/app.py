@@ -76,7 +76,7 @@ class OberserveOctData(BaseModel):
     vendors: list[str]
     event_type: str
     checksum: str
-    timestamp: float
+    timestamp: int
 
 
 class TokenRequest(BaseModel):
@@ -217,6 +217,7 @@ def observe_oct(data: OberserveOctData):
         )
 
     stream_queue.put_nowait(dataraw)
+    logger.info(f"创建 stream Event 成功，{str(dataraw)}")
 
     return {
         "status": "queued",
