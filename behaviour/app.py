@@ -1,12 +1,23 @@
-from fastapi import FastAPI, HTTPException, Response
+from fastapi import FastAPI, HTTPException, Response, Request
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from collections.abc import AsyncIterable
 from . import logger
 import asyncio
 from contextlib import asynccontextmanager
 from behaviour.utils.pipeline import Pipeline
-from behaviour.utils.queueevent import make_event
+from behaviour.utils.queueevent import make_event, Event
 from dataclasses import asdict
+import requests
+import traceback
+import hmac
+import hashlib
+import time
+import secrets
+import base64
+from typing import Optional
+import json
+from pydantic import BaseModel
+import httpx
 
 import logging
 
@@ -18,12 +29,62 @@ class HealthFilter(logging.Filter):
 
 logging.getLogger("uvicorn.access").addFilter(HealthFilter())
 
+_http_client: Optional[httpx.Client] = None
+
+def get_http_client() -> httpx.Client:
+    global _http_client
+    if _http_client is None:
+        _http_client = httpx.Client(
+            base_url="http://vsftpd:8000",
+            timeout=httpx.Timeout(3.0, connect=2.0),
+            limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+            headers={"Accept": "application/json"},
+        )
+    return _http_client
+
+def _fetch_users() -> dict[str, dict]:
+    """从上游拉用户表。生产级：超时、状态码、JSON 结构、异常全部处理。"""
+    client = get_http_client()
+    try:
+        resp = client.get("/get_user")
+    except httpx.TimeoutException:
+        logger.error("get_user 上游超时")
+        raise HTTPException(status_code=503, detail="auth service unavailable")
+    except httpx.HTTPError:
+        logger.exception("get_user 上游请求失败")
+        raise HTTPException(status_code=503, detail="auth service unavailable")
+    if resp.status_code != 200:
+        logger.error("get_user 上游返回异常状态码: %s", resp.status_code)
+        raise HTTPException(status_code=503, detail="auth service unavailable")
+    try:
+        data = resp.json()
+        return {u["name"]: u for u in data}
+    except (ValueError, KeyError, TypeError):
+        logger.exception("get_user 上游返回结构不符合预期")
+        raise HTTPException(status_code=502, detail="auth service bad response")
+    
+
 queue = asyncio.Queue()
+stream_queue = asyncio.Queue()
+vendor_sse = set()  # 记录哪些 vendor 正在使用 SSE，避免重复推送
+
+
+class OberserveOctData(BaseModel):
+    rel_path: str
+    vendors: list[str]
+    event_type: str
+    checksum: str
+    timestamp: float
+
+
+class TokenRequest(BaseModel):
+    vendor: str
+    passwd: str
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     loop = asyncio.get_running_loop()
-    pip = Pipeline(loop, logger=logger, queue=queue)
+    pip = Pipeline(loop, logger=logger, queue=queue, stream_queue=stream_queue)
     task = loop.create_task(pip.run())
     logger.info(f'behaviour pipeline 启动！{id(queue)}')
     try:
@@ -39,6 +100,49 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
+
+
+SECRET_KEY = b"change-me-to-a-long-random-secret"
+TOKEN_TTL = 300  
+
+
+def _sha256_hex(s: str) -> str:
+    return hashlib.sha256(s.encode("utf-8")).hexdigest()
+
+def _b64url_encode(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+def _b64url_decode(s: str) -> bytes:
+    pad = "=" * (-len(s) % 4)
+    return base64.urlsafe_b64decode(s + pad)
+
+
+def create_token(vendor: str, ttl: int = TOKEN_TTL) -> str:
+    payload = {
+        "sub": vendor,
+        "exp": int(time.time()) + ttl,
+        "jti": secrets.token_urlsafe(8),
+    }
+    body = _b64url_encode(json.dumps(payload, separators=(",", ":")).encode())
+    sig = hmac.new(SECRET_KEY, body.encode(), hashlib.sha256).digest()
+    return f"{body}.{_b64url_encode(sig)}"
+
+
+def verify_token(token: str) -> dict:
+    try:
+        body, sig_b64 = token.split(".", 1)
+    except ValueError:
+        raise HTTPException(status_code=401, detail="invalid token format")
+
+    expected = hmac.new(SECRET_KEY, body.encode(), hashlib.sha256).digest()
+    if not hmac.compare_digest(expected, _b64url_decode(sig_b64)):
+        raise HTTPException(status_code=401, detail="invalid signature")
+
+    payload = json.loads(_b64url_decode(body))
+    if payload["exp"] < int(time.time()):
+        raise HTTPException(status_code=401, detail="token expired")
+    return payload
 
 
 
@@ -84,27 +188,96 @@ def observe(manifest_path: str, vendor:str):
     }
 
 
-async def get_new_items(last_id: int):
-    await asyncio.sleep(2)
-    return [
-        {'id':123, 'name':'test'},
-        {'id':321, 'name':'test2'}
-    ]
+@app.post("/observe_oct")
+def observe_oct(data: OberserveOctData):
+    try:
+        dataraw = data.model_dump()
+
+    except ValueError as e:
+        logger.warning(
+            "创建 Event 失败，manifest=%s，原因：%s",
+            data.rel_path,
+            e,
+        )
+        raise HTTPException(
+            status_code=400,
+            detail=str(e),
+        )
+
+    except Exception:
+        logger.exception(
+            "创建 Event 时发生未知错误，manifest=%s",
+            data.rel_path,
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="创建事件失败",
+        )
+
+    queue.put_nowait(dataraw)
+
+    return {
+        "status": "queued",
+        "event": dataraw
+    }
+
+
+@app.post("/auth/token")
+def issue_token(req: TokenRequest, request: Request):
+    all_users = _fetch_users()
+    user = all_users.get(req.vendor)
+
+    if not user or "password" not in user:
+        hmac.compare_digest(_sha256_hex(req.passwd), _sha256_hex("dummy"))
+        raise HTTPException(status_code=401, detail="invalid credentials")
+
+    stored = _sha256_hex(user["password"])
+    if not hmac.compare_digest(stored, _sha256_hex(req.passwd)):
+        logger.warning("登录失败 vendor=%s ip=%s", req.vendor, request.client.host)
+        raise HTTPException(status_code=401, detail="invalid credentials")
+
+    logger.info("登录成功 vendor=%s ip=%s", req.vendor, request.client.host)
+    token = create_token(req.vendor)
+    return {"access_token": token, "token_type": "bearer", "expires_in": TOKEN_TTL}
+
+
+
 
 
 @app.get("/items/stream", response_class=EventSourceResponse)
-async def stream_items() -> AsyncIterable[ServerSentEvent]:
-    last_id = 0
-    while True:
-        items = await get_new_items(last_id)
+async def stream_items(request: Request, vendor: str, token: str) -> AsyncIterable[ServerSentEvent]:
+    verified = verify_token(token)
+    if verified["sub"] != vendor:
+        raise HTTPException(status_code=403, detail="token does not match vendor")
 
-        for item in items:
-            last_id = item['id']
+    if vendor in vendor_sse:
+        raise HTTPException(status_code=409, detail="vendor already has an active SSE connection, please contact support if you need multiple connections")
+    
+    vendor_sse.add(vendor)
+
+    try:
+        while True:
+            if await request.is_disconnected():
+                break
+
+            try:
+                rawdata:dict = await asyncio.wait_for(stream_queue.get(), timeout=15)
+            except asyncio.TimeoutError:
+                yield ServerSentEvent(comment="ping")   # 心跳
+                continue
+
+            if vendor not in rawdata.get("vendors", []):
+                continue
+
             yield ServerSentEvent(
-                data={"id": item['id'], "name": item['name']},
+                data=rawdata,
                 event="item_update",
-                id=str(item['id'])
+                id=rawdata['timestamp'],
             )
         
-        if not items:
-            await asyncio.sleep(60)
+    except Exception:
+        vendor_sse.remove(vendor)
+        logger.exception("SSE send event failed for vendor=%s" + traceback.format_exc(), vendor)
+        
+    
+        

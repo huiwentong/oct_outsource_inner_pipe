@@ -168,6 +168,7 @@ class Pipeline:
         if ev.rel_path.startswith("oct"):
             logger.info('检测到oct文件事件，开始审查权限')
             try:
+
                 if ev.event_type == EventType.CREATED and len(ev.rel_path.split('/')) in (2,4,5):
                     logger.info('检测到新建事件，并且路径为层级正确, 开始赋予权限！')
                     query = await self.client.get(
@@ -224,6 +225,44 @@ class Pipeline:
                         response.raise_for_status()
                         logger.info(f'为环节文件{group}添加权限')
                         logger.info(response.json())
+
+                if len(ev.rel_path.split('/')) >= 5:
+                    vendors = []
+                    project = ev.rel_path.split('/')[1]
+                    entity_type = ev.rel_path.split('/')[2]
+                    entity = ev.rel_path.split('/')[3]
+                    step = ev.rel_path.split('/')[4]
+
+                    query = await self.client.get(
+                        "/ug_maps")
+                    query.raise_for_status()
+                    user_group_map = query.json()['ugmaps']
+
+                    for vendor, groups in user_group_map.items():
+                        if all(item in groups for item in [project, entity_type, entity, step]):
+                            vendors.append(vendor)
+
+
+                    query = await self.client_behav.post(
+                        "/observe_oct",
+                        json={
+                            'rel_path': ev.rel_path,
+                            'vendors': vendors,
+                            'event_type': ev.event_type.value,
+                            'checksum': ev.checksum,
+                            'timestamp': time.time()
+                            }
+                    )
+
+                    query.raise_for_status()
+                    ret = query.json()
+                    if ret.get("status") == "queued":
+                        logger.info(f'oct请求成功 {str(ret.get("event"))}')
+                    else:
+                        logger.error(f'oct状态更新通知失败 {str(ret)}')
+
+
+
             except Exception as e:
                 send_warning_message(f'权限审查失败，错误信息：{str(e)}'+traceback.format_exc())
                 logger.error(f'权限审查失败，错误信息：{str(e)}')

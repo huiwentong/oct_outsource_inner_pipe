@@ -19,9 +19,10 @@ executor = ThreadPoolExecutor(max_workers=10)
 
 class Pipeline():
 
-    def __init__(self, loop, logger, queue:asyncio.Queue) -> None:
+    def __init__(self, loop, logger, queue:asyncio.Queue, stream_queue:asyncio.Queue) -> None:
         self.loop = loop
         self.queue = queue
+        self.stream_queue = stream_queue
         self.state_file = Path(os.environ['STATE_DIR']) / 'state.json'
         self.logger = logger
         self.module_hash = {}

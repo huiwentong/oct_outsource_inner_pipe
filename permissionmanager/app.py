@@ -174,6 +174,36 @@ def add_u2g(u2g:models.UserGroupBase):
         }
 
 
+@app.get('/ug_maps')
+def ug_maps():
+    try:
+        all_maps = {}
+        users = FTPUserManager.get_user()
+        for u in users:
+            ugroups = FTPUserManager.get_user_group(username=u['name'])
+            all_maps[u['name']] = ugroups
+
+
+    except ValueError as e:
+        logger.error(traceback.format_exc())
+        raise HTTPException(
+            status_code=409,
+            detail=str(e)+traceback.format_exc()
+        )
+
+    except Exception:
+        logger.error(traceback.format_exc())
+        raise HTTPException(
+            status_code=500,
+            detail="Internal server error"+traceback.format_exc()
+        )
+    
+    return {
+        "message": f"User group maps",
+        "ugmaps": all_maps
+        }
+
+
 @app.get('/user_groups')
 def user_groups(uname:str):
     try:

@@ -16,6 +16,7 @@ class Event():
     checksum:str = ''
     version:str = ''
     dst_path:str = ''
+    id: str = field(default_factory=lambda: os.urandom(8).hex())
 
     def summery(self):
         return """\n
