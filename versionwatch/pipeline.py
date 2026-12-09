@@ -232,7 +232,7 @@ class Pipeline:
                     entity_type = ev.rel_path.split('/')[2]
                     entity = ev.rel_path.split('/')[3]
                     step = ev.rel_path.split('/')[4]
-                    logger.info(f'审查权限！：{str([project, entity_type, entity, step])}')
+                    logger.info(f'审查权限！：{str([project, entity, step])}')
 
                     query = await self.client.get(
                         "/ug_maps")
@@ -240,11 +240,11 @@ class Pipeline:
                     user_group_map = query.json()['ugmaps']
 
                     for vendor, groups in user_group_map.items():
-                        if all(item in groups for item in [project, entity_type, entity, step]):
+                        if all(item in groups for item in [project, entity, step]):
                             vendors.append(vendor)
 
                     logger.info(f'权限审查完成，符合条件的供应商有：{str(vendors)}')
-                    
+
                     if not vendors:
                         return
 
