@@ -282,7 +282,7 @@ async def stream_items(
             yield ServerSentEvent(
                 data=rawdata,
                 event="item_update",
-                id=rawdata['timestamp'],
+                id=str(rawdata['timestamp']),
             )
         
     except Exception:
