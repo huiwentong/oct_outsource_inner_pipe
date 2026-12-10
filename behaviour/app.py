@@ -1,4 +1,4 @@
-from fastapi import Depends, FastAPI, HTTPException, Response, Request
+from fastapi import Depends, FastAPI, HTTPException, Response, Request, Header
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from collections.abc import AsyncIterable
 from . import logger
@@ -307,7 +307,7 @@ def issue_token(req: TokenRequest, request: Request):
 
 
 @app.get('/all_available_fields')
-def all_available_field(token: str):
+def all_available_field(token: str = Header(...)):
     try:
         token_payload = verify_token(token)
         vendor = token_payload["sub"]
