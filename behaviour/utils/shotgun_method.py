@@ -4,6 +4,7 @@ import gc
 import getpass
 import os
 import traceback
+import re
 
 SERVER_URL = os.environ['sg_server_url']
 script_name = os.environ['sg_script_name']
@@ -188,3 +189,27 @@ def get_task_context(task_id):
     except Exception:
         return traceback.format_exc()
     return tc
+
+
+def get_entity_task_infos(project, entity, task):
+    sg = FastSg().client
+    try:
+        entity_type = 'Asset'
+        if re.fullmatch('[a-z]\d{2}[a-z]?\d{4}', entity):
+            entity_type = 'Shot'
+
+        entity_data = sg.find_one(entity_type, [['code', 'is', entity], ['project', 'name_is', project]], ['code', 'sg_status_list', 'tags'])
+        task_data = sg.find_one('Task', [['entity', 'is', entity_data], ['content', 'is', task]], ['step', 'sg_status_list', 'tags'])
+        task_data['step'] = STEP_MAP[task_data['step']['name']]
+        return [entity_data, task_data]
+    except:
+        return traceback.format_exc()
+
+
+def get_all_project_codes():
+    sg = FastSg().client
+    try:
+        project_data = sg.find('Project', [], ['code'])
+        return [project['code'] for project in project_data]
+    except Exception:
+        return traceback.format_exc()
