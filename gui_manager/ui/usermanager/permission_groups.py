@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QPushButton,
     QScrollArea,
@@ -49,6 +50,91 @@ def _sorted_groups(groups: Iterable[str], categories: dict[str, str]) -> list[st
     )
 
 
+def _text_matches_search(value: str, query: str) -> bool:
+    """名称的模糊、大小写不敏感匹配。"""
+    normalized_query = query.strip().casefold()
+    if not normalized_query:
+        return True
+    normalized_group = value.casefold()
+    if normalized_query in normalized_group:
+        return True
+
+    # 允许输入中带空格或下划线时仍匹配同一段名称，例如
+    # “hero rig”和“hero_rig”。
+    compact_query = "".join(
+        char for char in normalized_query if char.isalnum()
+    )
+    compact_group = "".join(
+        char for char in normalized_group if char.isalnum()
+    )
+    return bool(compact_query) and compact_query in compact_group
+
+
+class CollapsiblePermissionSection(QFrame):
+    """带可点击标题的权限组分类分栏。"""
+
+    def __init__(
+        self,
+        category: str,
+        count: int,
+        *,
+        expanded: bool = True,
+        expanded_changed: Callable[[bool], None] | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._category = category
+        self._count = count
+        self._expanded_changed = expanded_changed
+
+        self.setObjectName("permissionSection")
+        self.setProperty("category", category)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 8)
+        layout.setSpacing(0)
+
+        self.header = QPushButton()
+        self.header.setObjectName("permissionSectionHeader")
+        self.header.setProperty("category", category)
+        self.header.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.header.setCheckable(True)
+        self.header.toggled.connect(self._on_toggled)
+        layout.addWidget(self.header)
+
+        self.body = QWidget()
+        self.body_layout = QVBoxLayout(self.body)
+        self.body_layout.setContentsMargins(10, 0, 10, 2)
+        self.body_layout.setSpacing(7)
+        layout.addWidget(self.body)
+
+        self.set_expanded(expanded)
+
+    @property
+    def is_expanded(self) -> bool:
+        return self.header.isChecked()
+
+    def set_expanded(self, expanded: bool) -> None:
+        self.header.blockSignals(True)
+        self.header.setChecked(expanded)
+        self.header.blockSignals(False)
+        self._apply_expanded(expanded)
+
+    def set_count(self, count: int) -> None:
+        self._count = count
+        self._apply_expanded(self.header.isChecked())
+
+    def _on_toggled(self, expanded: bool) -> None:
+        self._apply_expanded(expanded)
+        if self._expanded_changed is not None:
+            self._expanded_changed(expanded)
+
+    def _apply_expanded(self, expanded: bool) -> None:
+        arrow = "▾" if expanded else "▸"
+        label = CATEGORY_LABELS[self._category]
+        self.header.setText(f"{arrow}  {label}权限组  ·  {self._count}")
+        self.body.setVisible(expanded)
+
+
 class PermissionGroupsDialog(QDialog):
     """按权限组类型多选某个用户的完整权限列表。"""
 
@@ -69,6 +155,11 @@ class PermissionGroupsDialog(QDialog):
         self._categories = categories
         self._checked_groups = set(current_groups)
         self._boxes: list[QCheckBox] = []
+        self._boxes_by_category: dict[str, list[QCheckBox]] = {}
+        self._grid_wraps: dict[str, QWidget] = {}
+        self._sections: dict[str, CollapsiblePermissionSection] = {}
+        self._section_match_counts: dict[str, int] = {}
+        self._last_search_query = ""
 
         self.setWindowTitle(f"编辑权限组 · {username}")
         self.setModal(True)
@@ -93,6 +184,21 @@ class PermissionGroupsDialog(QDialog):
         hint.setWordWrap(True)
         layout.addWidget(hint)
 
+        search_row = QHBoxLayout()
+        search_row.setSpacing(10)
+        self.search_edit = QLineEdit()
+        self.search_edit.setPlaceholderText(
+            "搜索权限组名称，支持模糊匹配，不区分大小写"
+        )
+        self.search_edit.setClearButtonEnabled(True)
+        self.search_edit.textChanged.connect(self._filter_groups)
+        search_row.addWidget(self.search_edit, 1)
+
+        self.search_status = QLabel("")
+        self.search_status.setObjectName("muted")
+        search_row.addWidget(self.search_status)
+        layout.addLayout(search_row)
+
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -110,29 +216,26 @@ class PermissionGroupsDialog(QDialog):
             if not groups:
                 continue
 
-            section = QFrame()
-            section.setObjectName("rowCard")
-            section_layout = QVBoxLayout(section)
-            section_layout.setContentsMargins(14, 10, 14, 12)
-            section_layout.setSpacing(8)
-
-            heading = QLabel(f"{CATEGORY_LABELS[category]}权限组 · {len(groups)}")
-            heading.setObjectName("cardTitle")
-            section_layout.addWidget(heading)
+            section = CollapsiblePermissionSection(category, len(groups))
+            self._sections[category] = section
 
             grid_wrap = QWidget()
+            self._grid_wraps[category] = grid_wrap
             grid = QGridLayout(grid_wrap)
-            grid.setContentsMargins(0, 0, 0, 0)
+            grid.setContentsMargins(0, 4, 0, 4)
             grid.setHorizontalSpacing(18)
             grid.setVerticalSpacing(7)
+            category_boxes: list[QCheckBox] = []
             for index, group in enumerate(groups):
                 box = QCheckBox(group)
                 box.setChecked(group in self._checked_groups)
                 box.toggled.connect(self._update_count)
                 box.setToolTip(f"{CATEGORY_LABELS[category]}权限组")
                 self._boxes.append(box)
+                category_boxes.append(box)
                 grid.addWidget(box, index // 3, index % 3)
-            section_layout.addWidget(grid_wrap)
+            self._boxes_by_category[category] = category_boxes
+            section.body_layout.addWidget(grid_wrap)
             content_layout.addWidget(section)
 
         if not self._groups:
@@ -140,6 +243,14 @@ class PermissionGroupsDialog(QDialog):
             empty.setObjectName("emptyState")
             empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
             content_layout.addWidget(empty)
+
+        self.search_empty_label = QLabel(
+            "没有找到匹配的权限组，请尝试其他关键词。"
+        )
+        self.search_empty_label.setObjectName("emptyState")
+        self.search_empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.search_empty_label.setVisible(False)
+        content_layout.addWidget(self.search_empty_label)
 
         content_layout.addStretch(1)
         scroll.setWidget(content)
@@ -164,10 +275,57 @@ class PermissionGroupsDialog(QDialog):
         layout.addLayout(footer)
 
         self._update_count()
+        self._filter_groups("")
+        self.search_edit.setEnabled(bool(self._boxes))
+        self.search_edit.setFocus()
 
     def _update_count(self, _checked: bool | None = None) -> None:
         if hasattr(self, "count_label"):
             self.count_label.setText(f"已选择 {len(self.selected_groups())} 个权限组")
+
+    def _filter_groups(self, text: str) -> None:
+        query = text.strip()
+        first_active_search = bool(query) and not bool(
+            self._last_search_query
+        )
+        visible_total = 0
+
+        for category, section in self._sections.items():
+            boxes = self._boxes_by_category.get(category, [])
+            visible_boxes = [
+                box for box in boxes
+                if _text_matches_search(box.text(), query)
+            ]
+            visible_count = len(visible_boxes)
+            visible_set = set(visible_boxes)
+
+            for box in boxes:
+                box.setVisible(box in visible_set)
+
+            grid_wrap = self._grid_wraps.get(category)
+            if grid_wrap is not None:
+                grid_wrap.setVisible(visible_count > 0)
+            section.setVisible(visible_count > 0)
+            section.set_count(visible_count)
+
+            if visible_count and (
+                first_active_search
+                or self._section_match_counts.get(category, 0) == 0
+            ):
+                section.set_expanded(True)
+            self._section_match_counts[category] = visible_count
+            visible_total += visible_count
+
+        self._last_search_query = query
+        if query:
+            self.search_status.setText(
+                f"找到 {visible_total} / {len(self._boxes)} 个"
+            )
+        else:
+            self.search_status.setText(f"共 {len(self._boxes)} 个权限组")
+        self.search_empty_label.setVisible(
+            bool(self._boxes) and visible_total == 0
+        )
 
     def selected_groups(self) -> list[str]:
         return sorted(
@@ -184,6 +342,8 @@ class PermissionGroupsTab(QWidget):
         self._draft_maps: dict[str, list[str]] = {}
         self._all_groups: list[str] = []
         self._categories: dict[str, str] = {}
+        self._expanded_sections: dict[tuple[str, str], bool] = {}
+        self._user_expanded: dict[str, bool] = {}
         self._loading = False
         self._saving = False
 
@@ -204,13 +364,29 @@ class PermissionGroupsTab(QWidget):
         title.setObjectName("cardTitle")
         hint = QLabel(
             "点击用户按钮编辑权限；点击权限组按钮从草稿中删除。"
-            "所有修改仅在点击「提交修改」后写入服务器。"
+            "每位用户可独立收起或展开；所有修改仅在点击「提交修改」后写入服务器。"
         )
         hint.setObjectName("muted")
         hint.setWordWrap(True)
         heading_wrap.addWidget(title)
         heading_wrap.addWidget(hint)
         header.addLayout(heading_wrap, 1)
+
+        self.expand_all_btn = QPushButton("全部展开")
+        self.expand_all_btn.setObjectName("ghost")
+        self.expand_all_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.expand_all_btn.clicked.connect(
+            lambda _checked=False: self._set_all_sections(True)
+        )
+        header.addWidget(self.expand_all_btn, 0, Qt.AlignmentFlag.AlignTop)
+
+        self.collapse_all_btn = QPushButton("全部折叠")
+        self.collapse_all_btn.setObjectName("ghost")
+        self.collapse_all_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.collapse_all_btn.clicked.connect(
+            lambda _checked=False: self._set_all_sections(False)
+        )
+        header.addWidget(self.collapse_all_btn, 0, Qt.AlignmentFlag.AlignTop)
 
         self.refresh_btn = QPushButton("刷新")
         self.refresh_btn.setObjectName("ghost")
@@ -219,8 +395,24 @@ class PermissionGroupsTab(QWidget):
         header.addWidget(self.refresh_btn, 0, Qt.AlignmentFlag.AlignTop)
         layout.addLayout(header)
 
+        search_row = QHBoxLayout()
+        search_row.setSpacing(10)
+        self.user_search_edit = QLineEdit()
+        self.user_search_edit.setPlaceholderText(
+            "搜索用户名，支持模糊匹配，不区分大小写"
+        )
+        self.user_search_edit.setClearButtonEnabled(True)
+        self.user_search_edit.textChanged.connect(self._on_user_search_changed)
+        search_row.addWidget(self.user_search_edit, 1)
+
+        self.user_search_status = QLabel("")
+        self.user_search_status.setObjectName("muted")
+        search_row.addWidget(self.user_search_status)
+        layout.addLayout(search_row)
+
         legend = QLabel(
-            "项目  蓝色 · 实体  绿色 · 环节  橙色 · 其他  灰色"
+            "权限按项目、实体、环节、其他独立分栏；点击分栏标题可折叠或展开。"
+            "颜色仅用于辅助识别。"
         )
         legend.setObjectName("muted")
         layout.addWidget(legend)
@@ -303,9 +495,23 @@ class PermissionGroupsTab(QWidget):
             item = self.rows_layout.takeAt(0)
             widget = item.widget()
             if widget is not None:
+                widget.hide()
+                widget.setParent(None)
                 widget.deleteLater()
 
-        if not self._draft_maps:
+        all_users = sorted(self._draft_maps, key=str.lower)
+        query = self.user_search_edit.text().strip()
+        visible_users = [
+            username for username in all_users
+            if _text_matches_search(username, query)
+        ]
+        self.user_search_edit.setEnabled(bool(all_users))
+        self.user_search_status.setText(
+            f"找到 {len(visible_users)} / {len(all_users)} 位用户"
+            if query else f"共 {len(all_users)} 位用户"
+        )
+
+        if not all_users:
             empty = QLabel("暂无用户权限数据，请点击「刷新」重试")
             empty.setObjectName("emptyState")
             empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -313,9 +519,20 @@ class PermissionGroupsTab(QWidget):
             self.rows_layout.addStretch(1)
             return
 
-        for username in sorted(self._draft_maps, key=str.lower):
+        if not visible_users:
+            empty = QLabel("没有找到匹配的用户，请尝试其他关键词。")
+            empty.setObjectName("emptyState")
+            empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.rows_layout.addWidget(empty)
+            self.rows_layout.addStretch(1)
+            return
+
+        for username in visible_users:
             self.rows_layout.addWidget(self._build_user_card(username))
         self.rows_layout.addStretch(1)
+
+    def _on_user_search_changed(self, _text: str) -> None:
+        self._render_users()
 
     def _build_user_card(self, username: str) -> QFrame:
         groups = _sorted_groups(self._draft_maps.get(username, []), self._categories)
@@ -339,37 +556,99 @@ class PermissionGroupsTab(QWidget):
         top.addWidget(user_btn)
         top.addStretch(1)
 
-        count = QLabel(f"{len(groups)} 个权限组")
+        count = QLabel(f"共 {len(groups)} 个权限组")
         count.setObjectName("muted")
         top.addWidget(count)
+
+        expanded = self._user_expanded.get(username, True)
+        user_toggle = QPushButton()
+        user_toggle.setObjectName("userCollapse")
+        user_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
+        user_toggle.setCheckable(True)
+        user_toggle.setChecked(expanded)
+        user_toggle.setText("▾ 收起" if expanded else "▸ 展开")
+        user_toggle.setToolTip(f"折叠或展开 {username} 的权限列表")
+        top.addWidget(user_toggle)
         layout.addLayout(top)
+
+        body = QWidget()
+        body_layout = QVBoxLayout(body)
+        body_layout.setContentsMargins(0, 0, 0, 0)
+        body_layout.setSpacing(9)
+        body.setVisible(expanded)
+        user_toggle.toggled.connect(
+            lambda checked, user=username, container=body, button=user_toggle:
+            self._on_user_toggled(user, container, button, checked)
+        )
+        layout.addWidget(body)
 
         if not groups:
             empty = QLabel("暂无权限组，点击用户按钮可添加")
             empty.setObjectName("muted")
-            layout.addWidget(empty)
+            body_layout.addWidget(empty)
             return card
 
-        group_grid_wrap = QWidget()
-        grid = QGridLayout(group_grid_wrap)
-        grid.setContentsMargins(0, 0, 0, 0)
-        grid.setHorizontalSpacing(8)
-        grid.setVerticalSpacing(7)
-        for index, group in enumerate(groups):
-            category = self._categories.get(group, "other")
-            button = QPushButton(group)
-            button.setObjectName(_CATEGORY_STYLES[category])
-            button.setCursor(Qt.CursorShape.PointingHandCursor)
-            button.setToolTip(
-                f"{CATEGORY_LABELS[category]}权限组；点击从草稿中删除"
+        for category in CATEGORY_ORDER:
+            category_groups = [
+                group for group in groups
+                if self._categories.get(group, "other") == category
+            ]
+            if not category_groups:
+                continue
+
+            section_key = (username, category)
+            section = CollapsiblePermissionSection(
+                category,
+                len(category_groups),
+                expanded=self._expanded_sections.get(section_key, True),
+                expanded_changed=(
+                    lambda expanded, user=username, cat=category:
+                    self._expanded_sections.__setitem__((user, cat), expanded)
+                ),
             )
-            button.clicked.connect(
-                lambda _checked=False, user=username, name=group:
-                self._remove_group(user, name)
-            )
-            grid.addWidget(button, index // 4, index % 4)
-        layout.addWidget(group_grid_wrap)
+
+            group_grid_wrap = QWidget()
+            grid = QGridLayout(group_grid_wrap)
+            grid.setContentsMargins(0, 3, 0, 3)
+            grid.setHorizontalSpacing(8)
+            grid.setVerticalSpacing(7)
+            for index, group in enumerate(category_groups):
+                button = QPushButton(group)
+                button.setObjectName(_CATEGORY_STYLES[category])
+                button.setCursor(Qt.CursorShape.PointingHandCursor)
+                button.setToolTip(
+                    f"{CATEGORY_LABELS[category]}权限组；点击从草稿中删除"
+                )
+                button.clicked.connect(
+                    lambda _checked=False, user=username, name=group:
+                    self._remove_group(user, name)
+                )
+                grid.addWidget(button, index // 4, index % 4)
+            section.body_layout.addWidget(group_grid_wrap)
+            body_layout.addWidget(section)
         return card
+
+    def _on_user_toggled(
+        self,
+        username: str,
+        body: QWidget,
+        button: QPushButton,
+        expanded: bool,
+    ) -> None:
+        self._user_expanded[username] = expanded
+        body.setVisible(expanded)
+        button.setText("▾ 收起" if expanded else "▸ 展开")
+
+    def _set_all_sections(self, expanded: bool) -> None:
+        for username, groups in self._draft_maps.items():
+            self._user_expanded[username] = expanded
+            for category in CATEGORY_ORDER:
+                if any(
+                    self._categories.get(group, "other") == category
+                    for group in groups
+                ):
+                    self._expanded_sections[(username, category)] = expanded
+        self._render_users()
 
     # ---------- 草稿编辑 ----------
 

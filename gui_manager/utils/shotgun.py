@@ -88,6 +88,37 @@ class FastSg(object):
         return None
 
 
+def current_sg_user_in_group(group_id: int = 704) -> bool:
+    """检查当前系统登录用户是否属于指定的 ShotGrid Group。"""
+    login = getpass.getuser().strip()
+    candidates = list(dict.fromkeys(
+        candidate for candidate in (
+            login,
+            login.lower(),
+            login.upper(),
+        ) if candidate
+    ))
+    if not candidates:
+        return False
+
+    try:
+        users = FastSg().client.find(
+            "HumanUser",
+            [["login", "in", candidates]],
+            ["login", "groups"],
+        )
+        target_group = str(group_id)
+        return any(
+            str(group.get("id")) == target_group
+            for user in users or []
+            for group in user.get("groups") or []
+            if isinstance(group, dict)
+        )
+    except Exception:
+        # 权限检查失败时按无权限处理，避免错误放行。
+        return False
+
+
 
 def get_all_projects() -> list[dict]:
     sg = FastSg().client

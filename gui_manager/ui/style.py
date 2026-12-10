@@ -150,6 +150,26 @@ QPushButton#userButton {
 }
 QPushButton#userButton:hover { background: #dbeafe; border-color: #93c5fd; }
 
+QPushButton#userCollapse {
+    background: #ffffff;
+    border: 1px solid #dbe2ec;
+    border-radius: 8px;
+    color: #64748b;
+    padding: 6px 10px;
+    font-size: 12px;
+    font-weight: 600;
+}
+QPushButton#userCollapse:hover {
+    background: #f8fafc;
+    border-color: #bfdbfe;
+    color: #1d4ed8;
+}
+QPushButton#userCollapse:checked {
+    background: #eff6ff;
+    border-color: #bfdbfe;
+    color: #1d4ed8;
+}
+
 QPushButton#permissionProject,
 QPushButton#permissionEntity,
 QPushButton#permissionStep,
@@ -183,6 +203,44 @@ QPushButton#permissionOther {
     border: 1px solid #e2e8f0;
 }
 QPushButton#permissionOther:hover { background: #e2e8f0; }
+
+/* 权限分类折叠分栏 */
+QFrame#permissionSection {
+    background: #ffffff;
+    border: 1px solid #dbe2ec;
+    border-radius: 9px;
+}
+QFrame#permissionSection[category="project"] {
+    background: #f8fbff;
+    border-color: #bfdbfe;
+}
+QFrame#permissionSection[category="entity"] {
+    background: #f8fff9;
+    border-color: #bbf7d0;
+}
+QFrame#permissionSection[category="step"] {
+    background: #fffaf5;
+    border-color: #fed7aa;
+}
+QFrame#permissionSection[category="other"] {
+    background: #f8fafc;
+    border-color: #dbe2ec;
+}
+QPushButton#permissionSectionHeader {
+    background: transparent;
+    border: none;
+    border-radius: 8px;
+    padding: 8px 10px;
+    text-align: left;
+    font-size: 13px;
+    font-weight: 700;
+    color: #334155;
+}
+QPushButton#permissionSectionHeader:hover { background: #f1f5f9; }
+QPushButton#permissionSectionHeader[category="project"] { color: #1d4ed8; }
+QPushButton#permissionSectionHeader[category="entity"] { color: #15803d; }
+QPushButton#permissionSectionHeader[category="step"] { color: #c2410c; }
+QPushButton#permissionSectionHeader[category="other"] { color: #475569; }
 
 QPushButton#projectToggle {
     background: #f8fafc;

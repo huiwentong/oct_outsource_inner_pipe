@@ -6,7 +6,6 @@ import re
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
-    QApplication,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -24,7 +23,6 @@ from PySide6.QtWidgets import (
 
 from ui.usermanager import services
 from ui.usermanager.permission_groups import PermissionGroupsTab
-from utils.shotgun import create_sg_user
 from ui.window_utils import keep_window_on_screen, load_app_icon
 
 # 用户名同时是服务器上的 Linux 账号名和回传目录名 /srv/ftp/{用户名}:
@@ -435,15 +433,20 @@ class UserManagerWindow(QMainWindow):
             QMessageBox.warning(
                 self,
                 "无权限",
-                "当前使用者没有运行本工具的权限，工具即将自动关闭。",
+                "你没有编辑ftp用户权限",
             )
-            self.close()
-            QTimer.singleShot(0, QApplication.instance().quit)
+            self._disable_all_pages()
             return
 
         # 通过权限校验后才加载人员与权限数据
         QTimer.singleShot(0, self._load_users)
         QTimer.singleShot(0, self.permission_tab.load_permissions)
+
+    def _disable_all_pages(self) -> None:
+        """禁用主窗口内的全部页面和操作控件。"""
+        for index in range(self.tabs.count()):
+            self.tabs.setTabEnabled(index, False)
+        self.centralWidget().setEnabled(False)
 
     # ---------- 执行创建 ----------
 

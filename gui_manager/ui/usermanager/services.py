@@ -8,7 +8,6 @@ TODO(后续补充): 以下为演示用的 mock 逻辑，
 from __future__ import annotations
 from utils.message import send_simple_message, send_email_with_alibaba
 from typing import Any
-import getpass
 from utils.permissionmanager import (
     create_user,
     delete_user as pm_delete_user,
@@ -18,35 +17,20 @@ from utils.permissionmanager import (
     set_user_groups as pm_set_user_groups,
 )
 from utils.config import server_config
-from utils.shotgun import analyze_permission_groups, create_sg_user
+from utils.shotgun import (
+    analyze_permission_groups,
+    create_sg_user,
+    current_sg_user_in_group,
+)
 import traceback
 from pprint import pprint
 
-# mock 开关：当前默认拥有权限。改为 False 可演示“无权限自动关闭”。
-MOCK_HAVE_PERMISSION = True
+FTP_USER_PERMISSION_GROUP_ID = 704
 
 
 def check_permission() -> bool:
-    """校验当前使用者是否有权运行本工具。
-
-    TODO(后续补充): 替换为真实逻辑，例如：
-     1. 读取当前系统用户名 / 域名 / IP 等信息；
-     2. 调用权限服务接口，判断是否有权限。
-    """
-    print(getpass.getuser())
-    if getpass.getuser() not in [
-        'huiwentong',
-        'fengan',
-        'wangtianyi',
-        'songyutong',
-        'zhouqi',
-        'gongshuai',
-        'zhanglingyun',
-        'yesen'
-    ]:
-        return False
-
-    return MOCK_HAVE_PERMISSION
+    """当前 SG 用户属于 FTP 用户管理员组时，才允许运行本工具。"""
+    return current_sg_user_in_group(FTP_USER_PERMISSION_GROUP_ID)
 
 
 def create_vendor_user(data: dict[str, Any]) -> tuple[bool, str, dict[str, Any]]:
@@ -126,7 +110,6 @@ def fetch_permission_snapshot() -> tuple[dict[str, list[str]], list[str], dict[s
     """
     ug_maps = pm_get_ug_maps()
     all_groups = pm_get_all_groups()
-    pprint(all_groups)
 
     # 服务器映射可能包含刚创建但尚未出现在 /get_group 结果里的组，一并展示。
     names = list(dict.fromkeys(
