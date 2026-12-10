@@ -149,6 +149,21 @@ def find_task(project, entity_name, asset_type, task_name):
     return task
 
 
+def get_tasks(project, entity_name):
+    sg = FastSg().client
+    try:
+        task_filters = [
+            ['project', 'name_is', project],
+            ['entity', 'name_is', entity_name],
+        ]
+
+        fields = ['step', 'id', 'content']
+        ret = sg.find('Task', task_filters, fields)
+        return ret
+    except Exception:
+        return traceback.format_exc()
+
+
 def check_shotgun_entitys(project, entity_name, asset_type, task_name, task_step) -> str:
 
     try:

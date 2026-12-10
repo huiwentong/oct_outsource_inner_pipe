@@ -364,6 +364,42 @@ def query_sg(query_data: QuerySGData):
     }
 
 
+@app.get("/query_sg_tasks")
+def query_sg_tasks(project: str, entity: str, token: str = Header(...)):
+    try:
+        token_payload = verify_token(token)
+        vendor = token_payload["sub"]
+        ug_maps = _fetch_ug_maps()
+        groups = ug_maps.get(vendor, [])
+
+        if not entity in groups or not project in groups:
+            raise HTTPException(status_code=403, detail="vendor does not have permission for this entity")
+
+        dataraw = shotgun_method.get_tasks(project, entity)
+        if isinstance(dataraw, str):
+            raise HTTPException(status_code=403, detail=dataraw)
+        
+    except ValueError as e:
+        raise HTTPException(
+            status_code=500,
+            detail=e,
+        )
+    
+    except Exception:
+        logger.exception(
+            f"查询 SG 时发生未知错误，请求体：project={project}, entity={entity}"
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="查询 SG 失败",
+        )
+    
+    return {
+        "status": "success",
+        "sg_data": dataraw
+    }
+
+
 def _authorize_stream(vendor: str, token: str) -> tuple[str, float]:
     verified = verify_token(token)
     if verified["sub"] != vendor:
