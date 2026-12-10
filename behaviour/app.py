@@ -309,6 +309,7 @@ def issue_token(req: TokenRequest, request: Request):
 @app.get('/all_available_fields')
 def all_available_field(token: str = Header(...)):
     try:
+        logger.info(token)
         token_payload = verify_token(token)
         vendor = token_payload["sub"]
         ug_maps = classify_user_groups(_fetch_ug_maps())
