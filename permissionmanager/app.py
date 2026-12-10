@@ -5,6 +5,7 @@ from typing import Optional
 from permissionmanager.core.user_manager import FTPUserManager
 from permissionmanager.core import models
 import traceback
+from pprint import pprint
 
 import secrets
 import string
@@ -51,6 +52,7 @@ def get_group(g_name: Optional[str] = None):
 
     gs = FTPUserManager.get_group(g_name)
     ulist = []
+    pprint(gs)
     for u in gs:
         if not u: continue
         ulist.append(

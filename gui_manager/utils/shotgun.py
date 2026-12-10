@@ -102,6 +102,73 @@ def get_all_projects() -> list[dict]:
     return projects
 
 
+PERMISSION_GROUP_CATEGORIES = ("project", "entity", "step", "other")
+
+# 这些组来自 FTP 的固定环节目录，不需要连接 ShotGrid 也能确定类型。
+_KNOWN_STEP_GROUPS = frozenset(
+    {
+        "mod", "tex", "rig", "fur", "asb", "lay", "blk",
+        "ani", "cfx", "efx", "lgt", "cmp",
+    }
+)
+
+
+def _matched_codes(
+    sg,
+    entity_type: str,
+    group_names: list[str],
+    fields: tuple[str, ...],
+) -> set[str]:
+    """批量查询 ShotGrid 实体，返回与权限组名称相同的字段值。"""
+    matches: set[str] = set()
+    # 权限组通常有几百个；分批查询，避免 URL / 服务端过滤条件过长。
+    for start in range(0, len(group_names), 100):
+        batch = group_names[start:start + 100]
+        for field in fields:
+            records = sg.find(entity_type, [[field, "in", batch]], [field])
+            for record in records or []:
+                value = record.get(field)
+                if value:
+                    matches.add(str(value))
+    return matches
+
+
+def analyze_permission_groups(group_names: list[str]) -> dict[str, str]:
+    """用 ShotGrid 数据判断 FTP 权限组属于项目、实体、环节还是其他。
+
+    项目按 Project.code 查询，实体按 Asset/Shot.code 查询，环节按 Step.code
+    查询。常见的固定环节组即使 ShotGrid 暂时不可用也能正确分类；ShotGrid
+    请求失败时，其余无法确认的组统一归为 ``other``。
+    """
+    names = list(dict.fromkeys(str(name) for name in group_names if name))
+    result = {
+        name: ("step" if name.lower() in _KNOWN_STEP_GROUPS else "other")
+        for name in names
+    }
+    unknown = [name for name in names if result[name] == "other"]
+    if not unknown:
+        return result
+
+    try:
+        sg = FastSg().client
+        project_codes = _matched_codes(sg, "Project", unknown, ("code",))
+        asset_codes = _matched_codes(sg, "Asset", unknown, ("code",))
+        shot_codes = _matched_codes(sg, "Shot", unknown, ("code",))
+        step_codes = _matched_codes(sg, "Step", unknown, ("code",))
+    except Exception:
+        # 分类只影响展示分组，不应阻止权限管理页面加载。
+        return result
+
+    for name in unknown:
+        if name in project_codes:
+            result[name] = "project"
+        elif name in asset_codes or name in shot_codes:
+            result[name] = "entity"
+        elif name in step_codes:
+            result[name] = "step"
+    return result
+
+
 def get_project_entities_name(project_id: str) -> list[str]:
     """返回项目下可抓包的实体 / 资产列表。"""
     sg = FastSg().client

@@ -13,10 +13,14 @@ from utils.permissionmanager import (
     create_user,
     delete_user as pm_delete_user,
     get_all_user as pm_get_all_user,
+    get_all_groups as pm_get_all_groups,
+    get_ug_maps as pm_get_ug_maps,
+    set_user_groups as pm_set_user_groups,
 )
 from utils.config import server_config
-from utils.shotgun import create_sg_user
+from utils.shotgun import analyze_permission_groups, create_sg_user
 import traceback
+from pprint import pprint
 
 # mock 开关：当前默认拥有权限。改为 False 可演示“无权限自动关闭”。
 MOCK_HAVE_PERMISSION = True
@@ -112,6 +116,30 @@ def delete_vendor_user(name: str) -> tuple[bool, str]:
         return True, f"外包方用户「{name}」已删除"
     except Exception as exc:
         return False, f"删除失败：{exc}"
+
+
+def fetch_permission_snapshot() -> tuple[dict[str, list[str]], list[str], dict[str, str]]:
+    """读取服务器权限快照并分析权限组类型。
+
+    返回 ``(ug_maps, all_groups, categories)``。其中 ``ug_maps`` 同时作为
+    页面中的 orig_dict；调用方必须复制后再构建运行时 new_dict。
+    """
+    ug_maps = pm_get_ug_maps()
+    all_groups = pm_get_all_groups()
+    pprint(all_groups)
+
+    # 服务器映射可能包含刚创建但尚未出现在 /get_group 结果里的组，一并展示。
+    names = list(dict.fromkeys(
+        all_groups
+        + [group for groups in ug_maps.values() for group in groups]
+    ))
+    categories = analyze_permission_groups(names)
+    return ug_maps, sorted(names), categories
+
+
+def overwrite_user_groups(uname: str, groups: list[str]) -> dict[str, Any]:
+    """通过 /add_u2g 用完整列表覆盖单个用户的权限组。"""
+    return pm_set_user_groups(uname, groups)
 
 
 def continue_after_success(data: dict[str, Any]) -> None:

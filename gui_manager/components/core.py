@@ -8,7 +8,7 @@ from typing import Any, Optional, Type, Union
 from PySide6 import QtCore, QtWidgets
 import components  # noqa: F401  仅为 auto-discover 提供包路径
 from typing import ClassVar
-from utils.permissionmanager import add_group2vendor, create_group
+from utils.permissionmanager import add_group2vendor, create_group, get_user_groups
 from utils.shotgun import get_asset_type
 from pathlib import Path
 import tempfile
@@ -171,7 +171,11 @@ class StepComponent:
             print(r)
         
         for vendor in vendors:
-            ret = add_group2vendor(vender=vendor, groups=all_group)
+            # /add_u2g 现在按完整列表覆盖权限；collector 的语义仍是追加本次授权。
+            groups = list(dict.fromkeys(
+                get_user_groups(vendor) + all_group
+            ))
+            ret = add_group2vendor(vender=vendor, groups=groups)
             print(ret)
         
         for source, dst in self.transfer_folders.items():

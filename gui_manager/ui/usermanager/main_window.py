@@ -17,11 +17,13 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from ui.usermanager import services
+from ui.usermanager.permission_groups import PermissionGroupsTab
 from utils.shotgun import create_sg_user
 from ui.window_utils import keep_window_on_screen, load_app_icon
 
@@ -116,7 +118,9 @@ class UserManagerWindow(QMainWindow):
 
         title = QLabel("UserManager")
         title.setObjectName("appTitle")
-        sub = QLabel("外包方用户管理 · 在数据库与 FTP 中新增 / 删除外包方账号")
+        sub = QLabel(
+            "外包方用户管理 · 账号维护与 FTP 权限组管理"
+        )
         sub.setObjectName("appSub")
         head = QVBoxLayout()
         head.setSpacing(2)
@@ -177,7 +181,17 @@ class UserManagerWindow(QMainWindow):
         content_layout.addStretch(1)
 
         scroll.setWidget(content)
-        root.addWidget(scroll, 1)
+
+        user_page = QWidget()
+        user_page_layout = QVBoxLayout(user_page)
+        user_page_layout.setContentsMargins(0, 8, 0, 0)
+        user_page_layout.addWidget(scroll)
+
+        self.permission_tab = PermissionGroupsTab()
+        self.tabs = QTabWidget()
+        self.tabs.addTab(user_page, "用户管理")
+        self.tabs.addTab(self.permission_tab, "权限组")
+        root.addWidget(self.tabs, 1)
         self.setCentralWidget(central)
 
     def _build_field(
@@ -395,6 +409,8 @@ class UserManagerWindow(QMainWindow):
             self.delete_status.setText("")
             QMessageBox.information(self, "删除成功", message)
             self._load_users()
+            if not self.permission_tab.has_unsaved_changes():
+                self.permission_tab.load_permissions()
         else:
             self.delete_status.setText(message)
             QMessageBox.critical(self, "删除失败", message)
@@ -425,8 +441,9 @@ class UserManagerWindow(QMainWindow):
             QTimer.singleShot(0, QApplication.instance().quit)
             return
 
-        # 通过权限校验后才加载删除面板的人员列表
+        # 通过权限校验后才加载人员与权限数据
         QTimer.singleShot(0, self._load_users)
+        QTimer.singleShot(0, self.permission_tab.load_permissions)
 
     # ---------- 执行创建 ----------
 
@@ -477,8 +494,21 @@ class UserManagerWindow(QMainWindow):
             services.continue_after_success(result)
             # 刷新删除面板列表，让新用户立即可见
             self._load_users()
+            if not self.permission_tab.has_unsaved_changes():
+                self.permission_tab.load_permissions()
         else:
             self.status_label.setText(message)
             print(result)
             QMessageBox.critical(self, "创建失败", message)
             self._refresh_state()
+
+    # ---------- 关闭提示 ----------
+
+    def closeEvent(self, event) -> None:
+        if self.permission_tab.has_unsaved_changes():
+            QMessageBox.warning(
+                self,
+                "未提交权限变更",
+                "用户权限发生改变，退出前未提交！",
+            )
+        super().closeEvent(event)

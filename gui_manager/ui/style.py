@@ -77,6 +77,26 @@ QLabel#emptyState {
     background: transparent;
 }
 
+/* 标签页 */
+QTabWidget::pane {
+    background: transparent;
+    border: none;
+    top: -1px;
+}
+QTabBar::tab {
+    background: #e2e8f0;
+    color: #64748b;
+    border: none;
+    border-top-left-radius: 9px;
+    border-top-right-radius: 9px;
+    padding: 9px 24px;
+    margin-right: 5px;
+    font-size: 14px;
+    font-weight: 600;
+}
+QTabBar::tab:hover { background: #dbe3ee; color: #334155; }
+QTabBar::tab:selected { background: #ffffff; color: #1d4ed8; }
+
 /* 通用按钮 */
 QPushButton {
     background: #e2e8f0;
@@ -118,6 +138,51 @@ QPushButton#ghost {
     color: #475569;
 }
 QPushButton#ghost:hover { background: #f1f5f9; border-color: #c3cede; }
+
+QPushButton#userButton {
+    background: #eff6ff;
+    border: 1px solid #bfdbfe;
+    color: #1d4ed8;
+    border-radius: 9px;
+    padding: 7px 16px;
+    font-size: 14px;
+    font-weight: 600;
+}
+QPushButton#userButton:hover { background: #dbeafe; border-color: #93c5fd; }
+
+QPushButton#permissionProject,
+QPushButton#permissionEntity,
+QPushButton#permissionStep,
+QPushButton#permissionOther {
+    border-radius: 12px;
+    padding: 5px 12px;
+    font-size: 12px;
+    font-weight: 600;
+}
+QPushButton#permissionProject {
+    background: #dbeafe;
+    color: #1d4ed8;
+    border: 1px solid #bfdbfe;
+}
+QPushButton#permissionProject:hover { background: #bfdbfe; }
+QPushButton#permissionEntity {
+    background: #dcfce7;
+    color: #15803d;
+    border: 1px solid #bbf7d0;
+}
+QPushButton#permissionEntity:hover { background: #bbf7d0; }
+QPushButton#permissionStep {
+    background: #ffedd5;
+    color: #c2410c;
+    border: 1px solid #fed7aa;
+}
+QPushButton#permissionStep:hover { background: #fed7aa; }
+QPushButton#permissionOther {
+    background: #f1f5f9;
+    color: #475569;
+    border: 1px solid #e2e8f0;
+}
+QPushButton#permissionOther:hover { background: #e2e8f0; }
 
 QPushButton#projectToggle {
     background: #f8fafc;
@@ -184,6 +249,25 @@ QComboBox QAbstractItemView::item:hover {
 QComboBox QAbstractItemView::item:selected {
     background: #dbeafe;
     color: #1d4ed8;
+}
+
+/* 多选框 */
+QCheckBox {
+    spacing: 7px;
+    background: transparent;
+    color: #334155;
+}
+QCheckBox::indicator {
+    width: 16px;
+    height: 16px;
+    border: 1px solid #cbd5e1;
+    border-radius: 4px;
+    background: #ffffff;
+}
+QCheckBox::indicator:hover { border-color: #3b82f6; }
+QCheckBox::indicator:checked {
+    background: #3b82f6;
+    border-color: #3b82f6;
 }
 
 /* 列表 */

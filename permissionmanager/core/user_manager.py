@@ -448,6 +448,46 @@ CREATE TABLE IF NOT EXISTS collection_history (
                     )
             conn.commit()
 
+    def replace_user_groups(
+        self,
+        user_name: str,
+        group_names: list[str],
+    ):
+        """用 group_names 完整替换用户现有的权限组映射。"""
+        user = self.get_user_by_name(user_name)
+        if not user:
+            raise ValueError(f"用户不存在: {user_name}")
+        uid = user["id"]
+
+        with self.get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    """
+                    DELETE FROM user_permission_group
+                    WHERE user_id = %s;
+                    """,
+                    (uid,),
+                )
+                for group_name in group_names:
+                    if group_name == user_name:
+                        continue
+                    group = self.get_group_by_name(group_name)
+                    if not group:
+                        raise ValueError(f"权限组不存在: {group_name}")
+                    cursor.execute(
+                        """
+                        INSERT INTO user_permission_group (
+                            user_id,
+                            permission_group_id
+                        )
+                        VALUES (%s, %s)
+                        ON CONFLICT (user_id, permission_group_id)
+                        DO NOTHING;
+                        """,
+                        (uid, group["id"]),
+                    )
+            conn.commit()
+
 
     def get_user_groups(self, user_name: str):
         user = self.get_user_by_name(user_name)
@@ -627,27 +667,21 @@ class FTPUserManager:
     @classmethod
     def get_group(cls,groupname=None):
         if groupname:
-            if cls.group_exists(groupname):
-                return [cls.db.get_group_by_name(groupname)]
-        
-        groups = []
-        for group in grp.getgrall():
-            # db_group = cls.db.get_group_by_name(group.gr_name)
-            # if db_group:
-            groups.append(group.gr_name)
-
-        return groups
+            group = cls.db.get_group_by_name(groupname)
+            return [group] if group else []
+        return cls.db.get_groups()
 
     @classmethod
     def set_user_group(cls, username, groupnames,db=True):
-        gs = cls.get_group()
+        gs = [group["name"] for group in cls.get_group()]
+        groupnames = list(dict.fromkeys(groupnames))
         for g in groupnames:
             if g not in gs: raise ValueError(f'group {g} can not found in ftp groups, create it and try again!')
         if username not in groupnames:
             groupnames.append(username)
 
         if db:
-            cls.db.add_user2group(username, groupnames)
+            cls.db.replace_user_groups(username, groupnames)
 
         user_groups = cls.db.get_user_groups(username)
         logger.info(f'用户 {username} 的权限组更新为: {user_groups}')
