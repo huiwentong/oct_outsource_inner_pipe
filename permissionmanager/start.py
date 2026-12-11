@@ -316,6 +316,8 @@ def refresh_file_acs():
 
 def start():
     passw = os.environ['FTP_PASS']
+    if not passw:
+        raise RuntimeError("FTP_PASS is not set in environment variables.")
     create_ftp_user(
         username="oip_admin",
         password=passw,
