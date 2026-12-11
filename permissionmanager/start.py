@@ -315,9 +315,10 @@ def refresh_file_acs():
 
 
 def start():
+    passw = os.environ['FTP_PASS']
     create_ftp_user(
         username="oip_admin",
-        password="123456",
+        password=passw,
     )
     prepare_vsftpd_log()
     logger.info("Starting sync ftp users and groups...")

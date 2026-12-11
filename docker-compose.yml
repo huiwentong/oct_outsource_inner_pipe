@@ -57,7 +57,7 @@ services:
       dockerfile: docker/vsftpd/Dockerfile
     environment:
       FTP_USER: oip_admin
-      FTP_PASS: 123456
+      FTP_PASS: ${FTP_PASS}
     ports:
       - "21:21"
       - "30000-30100:30000-30100"
