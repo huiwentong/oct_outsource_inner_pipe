@@ -37,7 +37,7 @@ class FTPSessionReuseFTP_TLS(ftplib.FTP_TLS):
 
 
 class FtpClient:
-    """读取 server_config.yml 连接 FTP 的通用封装。
+    """从配置读取服务器和账号，密码由调用方提供或复用本次登录。
 
     用法::
 
@@ -46,6 +46,14 @@ class FtpClient:
 
     后续需要更多操作（下载、删除、重命名等）时直接扩展此类即可。
     """
+
+    _session_password: str | None = None
+
+    @classmethod
+    def login(cls, password: str) -> None:
+        """通过 FTPS 验证后，仅在当前进程中保留密码。"""
+        with cls(password=password):
+            cls._session_password = password
 
     def __init__(
         self,
@@ -58,14 +66,20 @@ class FtpClient:
         self.host = host or cfg.get("server_ip", "127.0.0.1")
         self.port = port or int(cfg.get("ftp_port", 21))
         self.user = user or cfg.get("ftp_user", "")
-        self.password = password or str(cfg.get("ftp_pass", ""))
+        self.password = password if password is not None else self._session_password
+        if not self.password:
+            raise ValueError("请输入 FTP 密码")
         self.db = Database()
 
     def connect(self) -> FTPSessionReuseFTP_TLS:
         ftp = FTPSessionReuseFTP_TLS()
-        ftp.connect(self.host, self.port, timeout=30)
-        ftp.login(self.user, self.password)
-        ftp.prot_p()
+        try:
+            ftp.connect(self.host, self.port, timeout=30)
+            ftp.login(self.user, self.password)
+            ftp.prot_p()
+        except Exception:
+            ftp.close()
+            raise
         return ftp
 
     def __enter__(self):
