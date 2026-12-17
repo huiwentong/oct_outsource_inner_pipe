@@ -1,53 +1,15 @@
 import subprocess
 import pwd
 import grp
-from logger.notifications import format_message, send_ding
 import os
 from pathlib import Path
 from typing import Optional
 from psycopg2.extras import RealDictCursor
 import psycopg2
-import smtplib
-from email.mime.text import MIMEText
+from permissionmanager.core.notify import Notify as Notify
 from logger.core import get_log
 
 logger = get_log()
-
-class Notify:
-    def __init__(self, ding_id, email) -> None:
-        self.dingid = ding_id
-        self.email = email
-
-    def send_simple_message(self, msg, title):
-        text = format_message(title, msg["message"], [
-            ("任务信息", [f"资产或镜头：{msg['ename']}", f"任务：{msg['tname']}"]),
-            ("版本信息", [f"类型：{msg['type']}", f"名称：{msg['vname']}"]),
-        ])
-        return send_ding(self.dingid, title, text).json()
-
-    def send_email(self,
-        smtp_host: str,
-        smtp_port: int,
-        username: str,
-        password: str,
-        sender: str,
-        receiver: str,
-        subject: str,
-        content: str,
-        ):
-        msg = MIMEText(content, "plain", "utf-8")
-        msg["From"] = sender
-        msg["To"] = receiver
-        msg["Subject"] = subject
-
-        with smtplib.SMTP_SSL(smtp_host, smtp_port) as server:
-            server.login(username, password)
-            server.sendmail(
-                sender,
-                receiver,
-                msg.as_string(),
-            )
-
 
 class Database:
     def __init__(

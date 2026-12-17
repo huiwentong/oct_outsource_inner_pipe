@@ -26,6 +26,7 @@ RUN uv sync --no-dev --no-install-project
 
 
 COPY permissionmanager ./permissionmanager
+COPY gui_manager/utils/email_template.py ./gui_manager/utils/email_template.py
 COPY logger ./logger
 RUN uv sync --no-dev --frozen --no-install-project
 

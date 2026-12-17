@@ -1,10 +1,11 @@
-"""外包方通知。两种渠道共用内容，邮件用纯文本，钉钉用 Markdown。"""
+"""外包方通知。两种渠道共用内容，邮件用 HTML，钉钉用 Markdown。"""
 import json
 from datetime import datetime
 
 import requests
 
 from utils.config import server_config
+from utils.email_template import render_email
 
 GATEWAY = "http://192.168.20.217:8080/ding/msg"
 
@@ -65,13 +66,15 @@ def pack_notice(vendor, components, sender, changes):
 
 
 def render(notice, timestamp, markdown=False):
+    if not markdown:
+        return render_email(notice, timestamp)
     title, intro, sections = notice
-    blocks = [f"### {title}" if markdown else f"【十月文化】{title}", intro]
+    blocks = [f"### {title}", intro]
     for label, items in sections:
-        heading = f"#### {label}" if markdown else f"【{label}】"
+        heading = f"#### {label}"
         lines = []
         for item in items:
-            if markdown and label == "FTP 登录信息":
+            if label == "FTP 登录信息":
                 key, value = item.split("：", 1)
                 # 密码中的星号、下划线等必须按原文显示。
                 fence = chr(96)

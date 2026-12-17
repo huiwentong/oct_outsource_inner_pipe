@@ -54,6 +54,8 @@ def test_account(gui, post):
             assert item in body
         assert "/srv/" not in body and "frp_address" not in body
     assert "###" not in mail["msg"]["content"]
+    assert mail["msg"]["content"].count("<tr>") == 4
+    assert "<table" not in ding["text"]
     assert "A*9_x!" not in str([mail["msg"]["subject"], mail["msg"]["summary"], ding["title"]])
 
 
@@ -149,3 +151,36 @@ def test_mail_error_does_not_repeat_ding(gui, post):
     post.return_value.json.side_effect = [{"code": 200}, {"code": 500}]
     failed = gui.send_notice(gui.account_notice(data), "vendor_a", "id", "a@example.org")
     assert failed == ["邮件"] and post.call_count == 2
+
+
+def test_email_html(gui):
+    notice = gui.account_notice(dict(username="vendor_a", password="<a>&b", frp_address="203.0.113.5", frp_port=21))
+    body = gui.render_email(notice, "12:00")
+    assert "&lt;a&gt;&amp;b" in body and "<a>" not in body
+    task = SimpleNamespace(project="demo", entity="hero", step="rig", name="绑定", description="第一行\n第二行<script>")
+    body = gui.render_email(gui.pack_notice("vendor_a", [task], "artist", None), "12:00")
+    assert "第一行<br>第二行&lt;script&gt;" in body
+    assert body.count("<h3") == 3 and body.count("<p ") >= 7
+
+
+def test_service_email(monkeypatch):
+    from email import message_from_string, policy
+    from unittest.mock import MagicMock
+    from permissionmanager.core.notify import Notify
+
+    smtp = MagicMock()
+    monkeypatch.setattr("smtplib.SMTP_SSL", smtp)
+    content = "权限已更新。\r\n\r\n项目：A&B\n任务：<rig>"
+    Notify("id", "user@example.org").send_email(
+        "smtp.example.org", 465, "service", "dummy", "no-reply@example.org",
+        "user@example.org", "权限更新", content,
+    )
+    server = smtp.return_value.__enter__.return_value
+    server.sendmail.assert_called_once()
+    msg = message_from_string(server.sendmail.call_args.args[2], policy=policy.default)
+    assert msg["Subject"] == "权限更新"
+    assert msg.get_content_type() == "multipart/alternative"
+    assert msg.get_body(("plain",)).get_content().strip() == content.replace("\r\n", "\n")
+    html = msg.get_body(("html",)).get_content()
+    assert "十月文化" in html and "发送时间" in html and "权限更新" in html
+    assert "权限已更新。<br><br>项目：A&amp;B<br>任务：&lt;rig&gt;" in html

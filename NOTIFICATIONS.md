@@ -10,17 +10,17 @@
 
 ## 发送规则
 
-- [外包通知模板](gui_manager/utils/message.py) 使用纯文本邮件和钉钉 Markdown。开户与发包使用 [公网 FTP 配置](gui_manager/server_config.yml)，端口沿用 ftp_port。登录后的路径从 FTP 根目录开始。
+- [外包通知模板](gui_manager/utils/message.py) 使用 HTML 邮件和钉钉 Markdown。开户与发包使用 [公网 FTP 配置](gui_manager/server_config.yml)，端口沿用 ftp_port。登录后的路径从 FTP 根目录开始。
 - 开户通知沿用现有密码下发方式。密码仅出现在开户正文中，不放入邮件主题、摘要和发包通知。发送前请核实联系方式。
 - 通知异常时，工具会提示操作人员核对渠道。请先确认接收情况，避免重复开户或发包。网关响应不能证明对方已阅读。
 - 收包成功表示通过校验并提交了发布任务，最终发布结果仍需在农场核对。
-- [Deadline 任务通知](behaviour/utils/deadline.py) 和 [权限模块的版本通知与通用 SMTP 接口](permissionmanager/core/user_manager.py) 在仓库内没有找到业务调用。保留接口，未增加触发场景。通用 SMTP 的标题和纯文本正文由调用方提供。
+- [Deadline 任务通知](behaviour/utils/deadline.py) 和 [权限模块的版本通知与通用 SMTP 接口](permissionmanager/core/notify.py) 在仓库内没有找到业务调用。保留接口，未增加触发场景。通用 SMTP 接口接收标题和文本，使用与桌面工具相同的 HTML 模板，另附纯文本版本供不支持 HTML 的客户端显示。
 
 ## 通知预览
 
 以下使用虚构账户和任务。邮件与钉钉的实际字体、间距由接收端决定。
 
-### 开户邮件
+### 开户邮件（文字示意，实际登录信息按双列表格显示）
 
 ~~~
 【十月文化】FTP 账户已开通 · studio_a
