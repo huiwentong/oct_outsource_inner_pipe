@@ -270,7 +270,7 @@ class Pipeline:
 
 
             except Exception as e:
-                send_warning_message(f'权限审查失败，错误信息：{str(e)}'+traceback.format_exc())
+                send_warning_message("权限审查或文件状态同步失败。", f"文件：{ev.rel_path}\n异常类型：{type(e).__name__}")
                 logger.error(f'权限审查失败，错误信息：{str(e)}')
                 logger.error(traceback.format_exc())
 
@@ -294,7 +294,8 @@ class Pipeline:
                     else:
                         logger.error(f'外包回收失败!请求出现问题 {str(ret)}')
                 except Exception as e:
-                    send_warning_message(f'外包回收失败!：{str(e)}\n'+traceback.format_exc())
+                    send_warning_message("回传清单未确认入队。", f"文件：{ev.rel_path}\n异常类型：{type(e).__name__}",
+                                         action="检查收包服务和队列，确认是否已入队后再补交。")
                     logger.error(f'外包回收失败!：{str(e)}')
                     logger.error(traceback.format_exc())
 

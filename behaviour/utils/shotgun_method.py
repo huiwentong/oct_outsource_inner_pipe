@@ -170,10 +170,10 @@ def check_shotgun_entitys(project, entity_name, asset_type, task_name, task_step
         task = find_task(project, entity_name, asset_type, task_name)
 
         if not task:
-            return f'can not find task {project} {entity_name} {task_name}'
+            return f'未找到对应任务，请核对项目、名称和任务：{project} / {entity_name} / {task_name}'
         map_step = STEP_MAP[task['step']['name']]
         if task_step != map_step:
-            return f'manifest中所指定的step {task_step}与Sg中找到的step: {map_step}不一致'
+            return f'回传清单中的环节为 {task_step}，项目中登记的环节为 {map_step}，请核对。'
 
         return ''
 

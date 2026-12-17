@@ -1,125 +1,118 @@
-import requests
-from datetime import datetime
+"""外包方通知。两种渠道共用内容，邮件用纯文本，钉钉用 Markdown。"""
 import json
+from datetime import datetime
+
+import requests
+
+from utils.config import server_config
+
+GATEWAY = "http://192.168.20.217:8080/ding/msg"
 
 
-def pack_collection_text(msg):
-    """发包通知正文, 钉钉和邮件共用. 用标题+列表不用表格, 纯文本邮件里也能读.
-
-    msg['changes'] 是 Database.vendor_entity_changes 的结果; 为 None (判断失败) 时退回列出全部发包资产.
-    """
-    changes = msg.get('changes')
-    if changes is None:
-        assets = f"**发包资产**：{msg['rely_assets']}"
-    else:
-        names = lambda status: ', '.join(sorted(k for k, v in changes.items() if v['status'] == status)) or '无'
-        unchanged = sum(v['status'] == '未变' for v in changes.values())
-        assets = f"**本次发包**：共 {len(changes)} 个资产/镜头\n\n**新增**：{names('新增')}\n\n**有更新**：{names('有更新')}\n\n**未变**：共 {unchanged} 个资产/镜头"
-    description = '\n'.join(f'- {line}' for line in msg['description'].splitlines() if line.strip()) or '无'
-
-    return f"""# 🚀 十月文化给您更新了资产/环节物料！
-
-物料已发送成功，请进入ftp客户端进行查看！
-
-{assets}
-
-**发包环节**：{msg['rely_steps']}
-
-**备注信息**：
-
-{description}
-
-**发包人员**：{msg['user']}
-
-发送时间： {datetime.now():%Y-%m-%d %H:%M:%S}
-"""
+def account_notice(data, sg_failed=False):
+    name = data["username"]
+    sections = [
+        ("FTP 登录信息", [
+            f"服务器地址：{data['frp_address']}",
+            f"端口：{data['frp_port']}",
+            f"用户名：{name}",
+            f"密码：{data['password']}",
+        ]),
+        ("登录后", [
+            "在 /oct/ 下查看已授权的项目物料。",
+            f"将完成的文件回传到 /{name}/ 目录。",
+            "请妥善保管密码，切勿转发本通知。",
+        ]),
+    ]
+    if sg_failed:
+        sections.append(("账户状态", ["ShotGrid 账户创建失败，管理员需另行处理。FTP 账户已创建。"]))
+    return f"FTP 账户已开通 · {name}", "请使用 FTP 客户端连接下方服务器。", sections
 
 
-def send_pack_collection_message(msg, user):
-    uid = user
-    url = 'http://192.168.20.217:8080/ding/msg/simple'
-
-    post_data = {
-        'title': '来自十月的发包通知' ,
-        'text': pack_collection_text(msg)
-    }
-
-    ret = requests.post(
-        url=url,
-        params={'user_id': uid},
-        data=json.dumps(post_data)
+def pack_notice(vendor, components, sender, changes):
+    cfg = server_config()
+    projects = list(dict.fromkeys(c.project for c in components))
+    tasks = []
+    for c in components:
+        note = (c.description or "").strip()
+        if note == f"这是一个{c.step}的资产":
+            note = ""
+        item = f"{c.project} / {c.entity} / {c.name}（{c.step}）"
+        tasks.append(f"{item}　备注：{note}" if note else item)
+    summary = []
+    if changes:
+        for status in ("新增", "有更新", "未变"):
+            names = sorted(k for k, v in changes.items() if v["status"] == status)
+            if names:
+                summary.append(f"{status}（{len(names)}）：{'、'.join(names)}")
+    if not summary:
+        summary.append("暂无可用的版本对比结果，请按下方清单核对物料。")
+    return (
+        f"项目物料已发出 · {'、'.join(projects)}",
+        f"本次共 {len(tasks)} 项任务，请登录 FTP 查看物料并核对备注。",
+        [
+            ("资产与镜头变更", summary),
+            ("任务清单 · 项目 / 资产或镜头 / 环节", tasks),
+            ("领取信息", [
+                f"FTP 地址：{cfg['ftp_public_host']}　端口：{cfg['ftp_port']}",
+                f"账户：{vendor}",
+                "下载目录：" + "、".join(f"/oct/{project}/" for project in projects),
+                f"发包人：{sender}",
+                "如有文件缺失或无法访问，请联系发包人并提供项目、任务和账户名。",
+            ]),
+        ],
     )
 
-    ret.raise_for_status()
-    return ret.json()
+
+def render(notice, timestamp, markdown=False):
+    title, intro, sections = notice
+    blocks = [f"### {title}" if markdown else f"【十月文化】{title}", intro]
+    for label, items in sections:
+        heading = f"#### {label}" if markdown else f"【{label}】"
+        lines = []
+        for item in items:
+            if markdown and label == "FTP 登录信息":
+                key, value = item.split("：", 1)
+                # 密码中的星号、下划线等必须按原文显示。
+                fence = chr(96)
+                while fence in value:
+                    fence += chr(96)
+                item = f"{key}：{fence} {value} {fence}"
+            lines.append("- " + item.replace("\n", "\n  "))
+        blocks.append("\n".join([heading, *lines]))
+    blocks.append(f"发送时间：{timestamp}")
+    return "\n\n".join(blocks)
 
 
-def send_simple_message(msg, title, user):
-    uid = user
-    url = 'http://192.168.20.217:8080/ding/msg/simple'
-
-    mk_message = """
-# 🚀 管理员给您创建了账户！
-___
-ftp地址和密码为重要信息，请妥善保管！
-***
-| 账户信息 | 值 |
-| :--- | :---: | 
-| 用户名称 | {username} | 
-| 用户密码 | {password} |
-| 用户id | {user_id} |
-| ftp端口 | {frp_port} |
-| ftp地址 | {frp_address} |
-| 用户目录 | {frp_home} |
-***
-`发送时间： {datetime_now}`
-""".format(
-           username=msg['username'],
-           password=msg['password'],
-           user_id=msg['user_id'],
-           frp_port=msg['frp_port'],
-           frp_address=msg['frp_address'],
-           frp_home=msg['frp_home'],
-           datetime_now=datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
-
-    post_data = {
-        'title': title ,
-        'text': mk_message
-    }
-
-    ret = requests.post(
-        url=url,
-        params={'user_id': uid},
-        data=json.dumps(post_data)
-    )
-
-    ret.raise_for_status()
-    return ret.json()
-
-
-
-def send_email_with_alibaba(msg=None, user={}):
-    url = 'http://192.168.20.217:8080/ding/msg/email'
-
-    mk_message = {
-        'content': str(msg),
-        'subject': '十月文化-邮件通知',
-        'summary': '用于外包方的重要信息提醒'
-
-    }
-    post_data = {
-        'msg': mk_message ,
-        'user': user
-    }
-    print(post_data)
-    ret = requests.post(
-        url=url,
-        data=json.dumps(post_data)
-    )
-    ret.raise_for_status()
-    return ret.json()
-
-
-
-if __name__ == "__main__":
-    send_email_with_alibaba()
+def send_notice(notice, name, ding_id, email):
+    """独立发送到已配置的渠道，返回网关未确认的渠道名。"""
+    title, intro, _ = notice
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    failures = []
+    for channel, recipient in (("钉钉", ding_id), ("邮件", email)):
+        if not recipient:
+            continue
+        if channel == "钉钉":
+            endpoint, params = "simple", {"user_id": recipient}
+            payload = {"title": title, "text": render(notice, timestamp, markdown=True)}
+        else:
+            endpoint, params = "email", None
+            payload = {
+                "msg": {"subject": f"【十月文化】{title}", "summary": intro,
+                        "content": render(notice, timestamp)},
+                "user": {"name": name, "email": recipient},
+            }
+        try:
+            response = requests.post(f"{GATEWAY}/{endpoint}", params=params,
+                                     data=json.dumps(payload), timeout=10)
+            response.raise_for_status()
+            result = response.json()
+            if not isinstance(result, dict) or result.get("success") is False:
+                failures.append(channel)
+            elif channel == "邮件" and str(result.get("code")) != "200":
+                failures.append(channel)
+            elif str(result.get("errcode", result.get("code", 200))) not in ("0", "200"):
+                failures.append(channel)
+        except (requests.RequestException, ValueError):
+            failures.append(channel)
+    return failures

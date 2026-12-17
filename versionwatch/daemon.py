@@ -91,7 +91,7 @@ def main() -> None:
     except Exception as exc:
         print(f"配置加载失败: {exc}", file=sys.stderr)
         print("必需环境变量: VW_ROOT_DIR, VW_FTP_LOG, VW_DATABASE_URL", file=sys.stderr)
-        send_warning_message('version watch 启动失败！')
+        send_warning_message("配置加载失败，文件监控未启动。", action="检查 VW_ROOT_DIR、VW_FTP_LOG 和 VW_DATABASE_URL 的配置后重启。")
         sys.exit(2)
     try:
         asyncio.run(_run(settings))

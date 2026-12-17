@@ -36,7 +36,7 @@ from ui.collector.task_row import TaskRow
 from ui.collector.processor import Processor, confirm_collect
 from ui.collector.worker import CollectWorker
 from ui.widgets import PopupStyledComboBox
-from utils.message import send_pack_collection_message, send_email_with_alibaba, pack_collection_text
+from utils.message import pack_notice, send_notice
 import getpass
 from ui.window_utils import keep_window_on_screen, load_app_icon
 
@@ -616,39 +616,23 @@ class CollectorWindow(QMainWindow):
                 "抓包完成",
                 f"已执行 {done} 项抓包任务。\n",
             )
-            for _vendor in self.vendors:
-                vendor = self.db.get_user_contact(_vendor.strip())
-                if not vendor:
-                    print(f"找不到外包方 {_vendor} 的联系方式, 跳过通知")
-                    continue
-                description = ''
-                assets = ''
-                steps = set()
-                for row in self._rows:
-                    description += f'{row.project}/{row.entity}/{row.step}备注： {row.component.description}\n'
-                    assets += f'{row.entity}, '
-                    steps.add(row.step)
-
-                msg = {
-                    'description': description,
-                    'rely_assets': assets,
-                    'rely_steps': ', '.join(list(steps)),
-                    'user': getpass.getuser(),
-                    'changes': (result.get('changes') or {}).get(_vendor),  # 每个外包方用自己的更新判断
-                }
-                # 钉钉和邮件互不影响, 一个发失败不挡另一个, 也不挡下一个外包
-                if vendor.get('dingtalk_id'):
-                    try:
-                        send_pack_collection_message(msg, vendor['dingtalk_id'])
-                    except Exception as exc:
-                        print(f"发送钉钉通知失败: {exc}")
-                if vendor.get('email'):
-                    try:
-                        ret = send_email_with_alibaba(pack_collection_text(msg), {'name': vendor['name'], 'email': vendor['email']})
-                        if ret.get('code') != 200:
-                            print(f"发送邮件失败: {ret.get('msg')}")
-                    except Exception as exc:
-                        print(f"发送邮件失败: {exc}")
+            issues = []
+            components = [row.component for row in self._rows]
+            for name in self.vendors:
+                try:
+                    vendor = self.db.get_user_contact(name.strip())
+                    if not vendor or not (vendor.get("dingtalk_id") or vendor.get("email")):
+                        issues.append(f"{name}：未找到联系方式")
+                        continue
+                    notice = pack_notice(vendor["name"], components, getpass.getuser(),
+                                         (result.get("changes") or {}).get(name))
+                    failed = send_notice(notice, vendor["name"], vendor.get("dingtalk_id"), vendor.get("email"))
+                    if failed:
+                        issues.append(f"{name}：{'、'.join(failed)}未确认送达")
+                except Exception as exc:
+                    issues.append(f"{name}：通知处理失败（{type(exc).__name__}）")
+            if issues:
+                QMessageBox.warning(self, "物料已发出，请核实以下通知", "\n".join(issues))
         else:
             self._processor.mark_finished(ok=False)
             QMessageBox.critical(

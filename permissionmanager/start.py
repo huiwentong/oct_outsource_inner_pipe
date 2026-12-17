@@ -328,6 +328,6 @@ def start():
         fill_by_db()
         refresh_file_acs()
     except Exception as e:
-        send_warning_message('权限管理模块启动出现问题，可能未完成文件的权限更新和用户组的创建！\n'+traceback.format_exc())
+        send_warning_message("权限初始化失败，文件授权和用户组创建可能未完成。", f"异常类型：{type(e).__name__}")
         logger.error(traceback.format_exc())
         raise RuntimeError(e)

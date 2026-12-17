@@ -60,96 +60,92 @@ class Component(StepComponent):
             return e
 
     def publish_to_ddline(self):
-        try:
-            root = Path(self.event.dst_path) / self.event.version
-            linux_root = root
-            root = to_win_path(root)
+        root = Path(self.event.dst_path) / self.event.version
+        linux_root = root
+        root = to_win_path(root)
 
-            self.logger.info("windows root: {}".format(root))
-            self.logger.info("linux root: {}".format(linux_root))
+        self.logger.info("windows root: {}".format(root))
+        self.logger.info("linux root: {}".format(linux_root))
 
-            manifest_data = self.get_manifest_data()
-            upload_files = manifest_data.get("upload_files", [])
-            publish_options = dict(manifest_data.get("publish_options") or {})
-            previews = manifest_data.get("previews", [])
-            publish_type = "Publish" if upload_files else "Dailies"
+        manifest_data = self.get_manifest_data()
+        upload_files = manifest_data.get("upload_files", [])
+        publish_options = dict(manifest_data.get("publish_options") or {})
+        previews = manifest_data.get("previews", [])
+        publish_type = "Publish" if upload_files else "Dailies"
 
-            maya_file = publish_options.get("ma_file")
-            maya_path = None
+        maya_file = publish_options.get("ma_file")
+        maya_path = None
 
-            if publish_type == "Publish":
-                if not maya_file:
-                    raise RuntimeError("Rig Publish 缺少 ma_file")
-                maya_path = str(Path(root) / maya_file)
-                publish_options["ma_file"] = maya_path
-            else:
-                publish_options = {}
+        if publish_type == "Publish":
+            if not maya_file:
+                raise RuntimeError("Rig Publish 缺少 ma_file")
+            maya_path = str(Path(root) / maya_file)
+            publish_options["ma_file"] = maya_path
+        else:
+            publish_options = {}
 
-            preview_paths = [str(Path(root) / preview) for preview in previews]
+        preview_paths = [str(Path(root) / preview) for preview in previews]
 
-            entity_name = manifest_data["entity_name"]
-            asset_type = manifest_data["type"]
-            task_name = manifest_data["task_name"]
-            project = manifest_data["project"]
+        entity_name = manifest_data["entity_name"]
+        asset_type = manifest_data["type"]
+        task_name = manifest_data["task_name"]
+        project = manifest_data["project"]
 
-            task = find_task(project, entity_name, asset_type, task_name)
-            if not task:
-                raise RuntimeError(
-                    "找不到 ShotGrid Task: {} / {} / {}".format(
-                        project, entity_name, task_name
-                    )
+        task = find_task(project, entity_name, asset_type, task_name)
+        if not task:
+            raise RuntimeError(
+                "找不到 ShotGrid Task: {} / {} / {}".format(
+                    project, entity_name, task_name
                 )
-
-            pub_data = {
-                "task_id": task["id"],
-                "dcc_file": maya_path,
-                "version_num": self.event.version,
-                "user": "zhouqi",
-                "comment": manifest_data.get("comment", ""),
-                "publish_type": publish_type,
-                "publish_tag_id": 1141,
-                "preview_paths": preview_paths,
-                "notify": ["zhouqi"],
-                "input_form": publish_options,
-            }
-
-            self.logger.info("Rig publish type: {}".format(publish_type))
-            self.logger.info("Rig publish data: {}".format(pub_data))
-
-            publish_json = write_temp_json(
-                pub_data,
-                "/srv/w/temp/temp_files"
             )
 
-            cmd = (
-                'rez-env --paths "//tools02.ds.com/pipeline/packages/int;'
-                '//tools02.ds.com/pipeline/packages/ext;'
-                '//tools02.ds.com/pipeline/packages" '
-                'PySide2 oct_publish -- batch_cli {}'
-            ).format(publish_json)
+        pub_data = {
+            "task_id": task["id"],
+            "dcc_file": maya_path,
+            "version_num": self.event.version,
+            "user": "zhouqi",
+            "comment": manifest_data.get("comment", ""),
+            "publish_type": publish_type,
+            "publish_tag_id": 1141,
+            "preview_paths": preview_paths,
+            "notify": ["zhouqi"],
+            "input_form": publish_options,
+        }
 
-            self.logger.info("submit to deadline cmd: {}".format(cmd))
+        self.logger.info("Rig publish type: {}".format(publish_type))
+        self.logger.info("Rig publish data: {}".format(pub_data))
 
-            job_name = "Rig Outsource Recycle: {} {} {}".format(
-                entity_name,
-                publish_type,
-                self.event.version
-            )
+        publish_json = write_temp_json(
+            pub_data,
+            "/srv/w/temp/temp_files"
+        )
 
-            job = CommandLineJob(name=job_name)
-            job.set_command(cmd)
-            job.set_pool("render")
-            job.set_priority(priority=100)
-            job.set_job_error_limit(number=3)
-            job.set_task_timeout_minutes(minutes="60")
-            job.set_deny_list(["ls", "liulu"])
+        cmd = (
+            'rez-env --paths "//tools02.ds.com/pipeline/packages/int;'
+            '//tools02.ds.com/pipeline/packages/ext;'
+            '//tools02.ds.com/pipeline/packages" '
+            'PySide2 oct_publish -- batch_cli {}'
+        ).format(publish_json)
 
-            job_id = job.submit()
-            if not job_id:
-                raise RuntimeError("Rig Deadline Job 提交失败，未获取到 job_id")
+        self.logger.info("submit to deadline cmd: {}".format(cmd))
 
-            self.logger.info("创建 Rig manifest 任务成功, 任务ID: {}".format(job_id))
-            return job_id
-        except Exception as e:
-            self.logger.error(str(e))
-            return e
+        job_name = "Rig Outsource Recycle: {} {} {}".format(
+            entity_name,
+            publish_type,
+            self.event.version
+        )
+
+        job = CommandLineJob(name=job_name)
+        job.set_command(cmd)
+        job.set_pool("render")
+        job.set_priority(priority=100)
+        job.set_job_error_limit(number=3)
+        job.set_task_timeout_minutes(minutes="60")
+        job.set_deny_list(["ls", "liulu"])
+
+        job_id = job.submit()
+        if not job_id:
+            raise RuntimeError("Rig Deadline Job 提交失败，未获取到 job_id")
+
+        self.logger.info("创建 Rig manifest 任务成功, 任务ID: {}".format(job_id))
+        return job_id

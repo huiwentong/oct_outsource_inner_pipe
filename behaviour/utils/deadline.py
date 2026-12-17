@@ -1,10 +1,9 @@
 from lib.Deadline import DeadlineConnect as Connect
-from datetime import datetime
+from logger.notifications import format_message, send_ding
 from behaviour.utils.shotgun_method import get_task_context
 import threading
 import copy
 import json
-import requests
 import os
 import getpass
 import subprocess
@@ -593,55 +592,22 @@ def requeue_job(job_id):
 
 def send_job_info_to_user(job_id, ding_id, message, tips="由自动任务发布"):
 
-    url = 'http://192.168.20.217:8080/ding/msg/simple?user_id={}'.format(ding_id)
-
     job = get_job_info(job_id)
-
-    status = "❓❓❓"
-    if job.status == 'Completed':
-        status = '✔✔✔'
-    elif job.status == 'Failed':
-        status = '❌❌❌'
-    elif job.status == 'Suspended':
-        status = '❕❕❕'
-    elif job.status == 'Pending':
-        status = '⏸⏸⏸'
-    elif job.status == 'Active':
-        status = '▶▶▶'
-
-    mk_message = """
-# 🚀 来自农场的通知!
-___
-* ***任务id:***  {job_id}
-* ***通知信息:***  {message}
-***
-| 任务信息 | 查询结果 |
-| :--- | :---: | 
-| batch名 | {batch_name_str} | 
-| 任务名称 | {name} | 
-| 任务状态 | {status} | 
-| 任务插件 | {plugin_name} |
-| 任务提交人 | {user_name} |
-| 项目名称 | {project_name} |
-| 任务提交时间 | {date_submit_str} |
-***
-> 备注：{tips} <br>
-
-`发送时间： {datetime_now}`
-""".format(job_id=job.id,
-           message=message,
-           batch_name_str=job.batch_name,
-           name=job.name,
-           status=job.status + status,
-           plugin_name=job.plugin_name,
-           user_name=job.user_name,
-           project_name=job.project_name,
-           date_submit_str=job.date_submit_str,
-           tips=tips,
-           datetime_now=datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
-
-    data = {'title': '来自农场的通知', 'text': mk_message}
-    j_data = json.dumps(data)
-    response = requests.post(url, data=j_data)
-    return response.text
-
+    status, action = {
+        "Completed": ("已完成", "请核对输出文件。"),
+        "Failed": ("执行失败", "请按任务编号查看 Deadline 错误日志，修复后再提交。"),
+        "Suspended": ("已暂停", "请确认暂停原因，再决定是否恢复。"),
+        "Pending": ("等待执行", "任务正在等待调度，无需重复提交。"),
+        "Active": ("已激活", "请在 Deadline 中查看执行进度。"),
+    }.get(job.status, ("状态未知", "请在 Deadline 中核实任务状态。"))
+    title = f"农场任务{status} · {job.name}"
+    details = [f"任务编号：{job.id}", f"状态：{job.status}"]
+    for label, value in (("项目", job.project_name), ("批次", job.batch_name),
+                         ("插件", job.plugin_name), ("提交人", job.user_name),
+                         ("提交时间", job.date_submit_str)):
+        if value:
+            details.append(f"{label}：{value}")
+    text = format_message(title, message or status, [
+        ("任务信息", details), ("后续处理", [action]), ("备注", [tips] if tips else []),
+    ])
+    return send_ding(ding_id, title, text).text

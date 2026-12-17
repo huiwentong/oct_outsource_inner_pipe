@@ -1,14 +1,12 @@
 import subprocess
 import pwd
 import grp
-from datetime import datetime
+from logger.notifications import format_message, send_ding
 import os
 from pathlib import Path
 from typing import Optional
 from psycopg2.extras import RealDictCursor
 import psycopg2
-import requests
-import json
 import smtplib
 from email.mime.text import MIMEText
 from logger.core import get_log
@@ -19,46 +17,13 @@ class Notify:
     def __init__(self, ding_id, email) -> None:
         self.dingid = ding_id
         self.email = email
-        self.url = 'http://192.168.20.217:8080/ding/msg/simple'
-
-
 
     def send_simple_message(self, msg, title):
-
-        mk_message = """
-# 🚀 来自十月权限管理器的通知!
-___
-* ***通知信息:***  {message}
-***
-| 名称 | 值 |
-| :--- | :---: | 
-| 版本类型 | {type} | 
-| 版本名称 | {vname} |
-| 任务名称 | {tname} |
-| 实体名称 | {ename} |
-***
-`发送时间： {datetime_now}`
-        """.format(
-            message=msg['message'],
-            type=msg['type'],
-            vname=msg['vname'],
-            tname=msg['tname'],
-            ename=msg['ename'],
-            datetime_now=datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
-
-        post_data = {
-            'title': title ,
-            'text': mk_message
-        }
-        ret = requests.post(
-            url=self.url,
-            params={'user_id': self.dingid},
-            data=json.dumps(post_data)
-        )
-
-        ret.raise_for_status()
-        return ret.json()
-
+        text = format_message(title, msg["message"], [
+            ("任务信息", [f"资产或镜头：{msg['ename']}", f"任务：{msg['tname']}"]),
+            ("版本信息", [f"类型：{msg['type']}", f"名称：{msg['vname']}"]),
+        ])
+        return send_ding(self.dingid, title, text).json()
 
     def send_email(self,
         smtp_host: str,

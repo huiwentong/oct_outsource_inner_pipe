@@ -493,8 +493,9 @@ class UserManagerWindow(QMainWindow):
                 f"密码：{result.get('password')}",
             )
             self._reset_form()
-            # 预留：创建成功后的后续动作（发送通知、开通权限等）
-            services.continue_after_success(result)
+            issues = services.continue_after_success(result)
+            if issues:
+                QMessageBox.warning(self, "FTP 账户已创建，仍有事项待处理", "\n".join(issues))
             # 刷新删除面板列表，让新用户立即可见
             self._load_users()
             if not self.permission_tab.has_unsaved_changes():

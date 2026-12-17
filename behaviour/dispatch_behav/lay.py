@@ -10,7 +10,7 @@ from pathlib import Path
 from behaviour.utils.queueevent import Event
 from behaviour.utils.deadline import CommandLineJob
 from behaviour.utils.shotgun_method import find_task
-from behaviour.dispatch_behav.core import StepComponent, StepProcessError
+from behaviour.dispatch_behav.core import StepComponent
 from behaviour.util_behav.utils import write_temp_json, to_win_path, is_valid_project_name, is_valid_file_name
 
 PUBLISH_TAG_ID = 283  # 正式
@@ -152,16 +152,6 @@ class Component(StepComponent):
                 raise RuntimeError("复制失败: {} -> {}".format(src, dst)) from e
 
     def publish_to_ddline(self):
-        # 失败时自己发通知并转成 StepProcessError：core.process 不为发布失败发通知，普通异常还会阻塞 pipeline
-        try:
-            return self._submit()
-        except Exception as e:
-            self.logger.error(traceback.format_exc())
-            msg = '提交 Deadline 发布任务失败：{}'.format(e)
-            self.send_message(False, msg + self.event.summery())
-            raise StepProcessError(msg, self.event) from e
-
-    def _submit(self):
         data = self.get_manifest_data()
         root = to_win_path('{}/{}'.format(self.event.dst_path, self.event.version))
         entity_name = data['entity_name']

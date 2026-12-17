@@ -1,12 +1,7 @@
-"""usermanager 的 mock 服务层。
-
-TODO(后续补充): 以下为演示用的 mock 逻辑，
-     后续把 *check_permission* / *create_vendor_user* 替换为真实
-     的权限校验与数据库 / FTP / 权限服务调用。
-"""
+"""外包方账户和权限管理。"""
 
 from __future__ import annotations
-from utils.message import send_simple_message, send_email_with_alibaba
+from utils.message import account_notice, send_notice
 from typing import Any
 from utils.permissionmanager import (
     create_user,
@@ -23,7 +18,6 @@ from utils.shotgun import (
     current_sg_user_in_group,
 )
 import traceback
-from pprint import pprint
 
 FTP_USER_PERMISSION_GROUP_ID = 704
 
@@ -34,20 +28,12 @@ def check_permission() -> bool:
 
 
 def create_vendor_user(data: dict[str, Any]) -> tuple[bool, str, dict[str, Any]]:
-    """在数据库 / FTP 中新增外包方用户，返回 (是否成功, 提示信息, 返回数据)。
-
-    TODO(后续补充): 替换为真实逻辑：写入数据库并创建 FTP 账号 /
-     权限组、发送通知等。
-    """
-    username = data.get("name", "")
-    password = data.get("password", None)
-
-    # mock：模拟等待服务器执行反馈
-    print(f"[mock] 正在创建外包方用户: {username} ...")
-    print(f"[mock] description={data.get('description')!r} "
-          f"ding_id={data.get('ding_id')!r} email={data.get('email')!r}")
+    """在数据库 / FTP 中新增外包方用户，返回 (是否成功, 提示信息, 返回数据)。"""
+    username = data["name"]
 
     try:
+        c = server_config()
+        public_host = c['ftp_public_host']
         ret = create_user(
             name=username,
             description=data.get('description'),
@@ -55,14 +41,12 @@ def create_vendor_user(data: dict[str, Any]) -> tuple[bool, str, dict[str, Any]]
             email=data.get('email'),
             password=data.get('password')
         )
-        print(ret)
         if ret.get('message') == 'User created successfully':
             password = ret.get('userpswd')
             uid = ret.get('userid')
         else:
             return False, "创建失败！", ret
             
-        c = server_config()
         return True, "创建成功", {
             "username": username,
             'description': data.get('description'),
@@ -70,9 +54,8 @@ def create_vendor_user(data: dict[str, Any]) -> tuple[bool, str, dict[str, Any]]
             "ding_id": data.get('ding_id'),
             "email": data.get('email'),
             "password": password,
-            "frp_address": c['server_ip'],
+            "frp_address": public_host,
             "frp_port": c['ftp_port'],
-            "frp_home": f"/srv/ftp/{username}",
         }
     except:
         traceback.print_exc()
@@ -125,26 +108,18 @@ def overwrite_user_groups(uname: str, groups: list[str]) -> dict[str, Any]:
     return pm_set_user_groups(uname, groups)
 
 
-def continue_after_success(data: dict[str, Any]) -> None:
-    m_data = {
-        'username': data['username'],
-        'password': data['password'],
-        'user_id': data['user_id'],
-        'frp_port': data['frp_port'],
-        'frp_address': data['frp_address'],
-        'frp_home': data['frp_home'],
-    }
-
-    create_sg_msg = ''
+def continue_after_success(data: dict[str, Any]) -> list[str]:
+    issues = []
     try:
-        user = create_sg_user(data)
-    except:
-        create_sg_msg = ' 但是在shotgun中创建用户失败，请联系管理员手动创建'
-        print(traceback.format_exc())
-        
+        create_sg_user(data)
+    except Exception:
+        traceback.print_exc()
+        issues.append("ShotGrid 账户创建失败，请联系管理员手动创建。")
 
-
-    if data['ding_id']:
-        send_simple_message(m_data, '新账户创建成功！' + create_sg_msg, data['ding_id'])
-    if data['email']:
-        send_email_with_alibaba('新账户创建成功！\n'+str(m_data)+create_sg_msg, {'name': data['username'],'email': data['email']})
+    failed = send_notice(account_notice(data, sg_failed=bool(issues)),
+                         data["username"], data.get("ding_id"), data.get("email"))
+    if failed:
+        issues.append(f"{'、'.join(failed)}通知未确认送达，请核实后补发。")
+    if not data.get("ding_id") and not data.get("email"):
+        issues.append("未填写联系方式，请单独告知外包方登录信息。")
+    return issues

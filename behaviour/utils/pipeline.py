@@ -17,6 +17,10 @@ import json
 executor = ThreadPoolExecutor(max_workers=10)
 
 
+class PipelineStopped(RuntimeError):
+    """记录导致队列退出的任务，统一在出口告警。"""
+
+
 class Pipeline():
 
     def __init__(self, loop, logger, queue:asyncio.Queue, stream_queue:asyncio.Queue) -> None:
@@ -62,8 +66,11 @@ class Pipeline():
                     await self._process_event(ev)
 
             await self._flush_all()
-        except Exception:
-            send_warning_message("pipeline 异常退出")
+        except Exception as exc:
+            context = f"异常类型：{type(exc).__name__}"
+            if isinstance(exc, PipelineStopped):
+                context = str(exc)
+            send_warning_message("回传处理队列异常退出，后续回传可能延迟。", context)
             self.logger.exception("pipeline 异常退出")
             raise
         
@@ -127,7 +134,7 @@ class Pipeline():
                 # 账号不存在时 userlist[0] 会越界并阻塞整个 pipeline，这里直接拒收本次回传
                 msg = f'找不到外包商账号 {vendor_name}，已拒收本次回传'
                 try:
-                    send_warning_message(msg + event.summery())
+                    send_warning_message(msg, f"回传清单：{event.manifest_file}", action="请核实外包方账户与上传目录是否匹配。")
                 except Exception:
                     # 通知失败也要正常拒收当前事件，不能让异常阻塞后续队列
                     self.logger.exception('未知账号拒收通知发送失败')
@@ -140,13 +147,14 @@ class Pipeline():
         except StepProcessError:
             self.logger.error(f'导入模块{step}时出现常规捕获性错误')
             self.logger.error(traceback.format_exc())
-        except Exception:
+        except Exception as exc:
             self.queue.put_nowait(event)
             self.logger.error(f'导入模块{step}时出现意外的错误')
             self.logger.error(traceback.format_exc())
-            send_warning_message(f'导入模块{step}时出现意外的错误\n'+traceback.format_exc())
             await self._flush_all()
-            raise RuntimeError('出现了错误，阻塞所有进程')
+            raise PipelineStopped(
+                f"异常类型：{type(exc).__name__}\n环节：{step}\n清单：{event.manifest_file}"
+            ) from exc
 
 
 
