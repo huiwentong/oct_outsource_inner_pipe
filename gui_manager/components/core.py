@@ -82,8 +82,9 @@ class StepComponent:
         h_lay = QtWidgets.QHBoxLayout(self.auto_build_frame)
         h_lay.setSpacing(8)
 
-        extra_label = QtWidgets.QLabel('选择需要额外指定的文件')
-        extra_file_picker = QtWidgets.QPushButton('点击选择文件')
+        extra_label = QtWidgets.QLabel('额外上传')
+        extra_file_picker = QtWidgets.QPushButton('选择文件')
+        extra_folder_picker = QtWidgets.QPushButton('选择文件夹')
         extra_file_line = QtWidgets.QLineEdit()
         extra_file_line.setEnabled(False)
 
@@ -95,22 +96,34 @@ class StepComponent:
         
 
         extra_file_picker.clicked.connect(lambda: self.pick_button(extra_file_line))
+        extra_folder_picker.clicked.connect(lambda: self.pick_button(extra_file_line, folder=True))
 
 
         h_lay.addWidget(extra_label)
         h_lay.addWidget(extra_file_picker)
+        h_lay.addWidget(extra_folder_picker)
         h_lay.addWidget(extra_file_line)
         h_lay.addWidget(des_label)
         h_lay.addWidget(des_eline)
 
 
-    def pick_button(self, editline:QtWidgets.QLineEdit):
-        files, _ = QtWidgets.QFileDialog.getOpenFileNames()
-        print(files)
-        editline.setText(' '.join(files))
-        editline.setToolTip('\n'.join(files))
-        for i in files:
-            self.transfer_folders[i] = str(Path(self.ftp_tar) / Path(i).name)
+    def pick_button(self, editline: QtWidgets.QLineEdit, folder: bool = False):
+        if folder:
+            directory = QtWidgets.QFileDialog.getExistingDirectory(editline, '选择文件夹')
+            paths = [directory] if directory else []
+        else:
+            paths, _ = QtWidgets.QFileDialog.getOpenFileNames(editline, '选择文件')
+        if not paths:
+            return
+
+        selected = editline.property('selectedPaths') or []
+        for path in paths:
+            if path not in selected:
+                selected.append(path)
+                self.transfer_folders[path] = str(Path(self.ftp_tar) / Path(path).name)
+        editline.setProperty('selectedPaths', selected)
+        editline.setText('  '.join(selected))
+        editline.setToolTip('\n'.join(selected))
 
     def gener_default_path(self):
         mapping = {
