@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import ftplib
 import ssl
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Optional
 from utils.hashing import hash_file
@@ -84,6 +86,7 @@ class FtpClient:
 
     def __enter__(self):
         self._ftp = self.connect()
+        self._known_dirs: set[str] = set()
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb) -> None:
@@ -92,21 +95,49 @@ class FtpClient:
         except Exception:
             self._ftp.close()
 
-    @staticmethod
-    def ensure_remote_dir(ftp: FTPSessionReuseFTP_TLS, remote_dir: str) -> None:
+    def _run_with_retry(self, action: str, operation: Callable[[], None]) -> None:
+        for attempt in range(3):
+            try:
+                if attempt:
+                    self._ftp = self.connect()
+                operation()
+                return
+            except (EOFError, ConnectionError, TimeoutError, ssl.SSLEOFError,
+                    ssl.SSLZeroReturnError, ftplib.error_temp) as exc:
+                self._ftp.close()
+                if attempt == 2:
+                    raise ConnectionError(f"{action} 重试两次后仍失败：{exc!r}") from exc
+                print(f"{action} 失败（{exc!r}），重新连接并重试 {attempt + 1}/2")
+                time.sleep(2 ** attempt)
+
+    def ensure_remote_dir(self, remote_dir: str) -> None:
         """逐级创建远程目录（目录已存在时不报错）。"""
         current = ""
         for part in _split_remote_dir(remote_dir):
             current = f"{current}/{part}"
+            if current in self._known_dirs:
+                continue
+            self._run_with_retry(f"创建目录 {current}", lambda: self._mkdir(current))
+            self._known_dirs.add(current)
+
+    def _mkdir(self, path: str) -> None:
+        try:
+            self._ftp.mkd(path)
+        except error_perm as exc:
+            # 550 也可能表示无权创建，确认目录可访问后才缓存。
+            if not str(exc).startswith("550"):
+                raise
+            previous = self._ftp.pwd()
             try:
-                ftp.mkd(current)
+                self._ftp.cwd(path)
             except error_perm:
-                pass  # 目录已存在
+                raise exc
+            self._ftp.cwd(previous)
 
     def upload_file(self, local_path: Path, remote_path: str) -> str:
         """上传单个文件, 远程内容相同则跳过. 返回本地文件指纹 (供判断外包方是否有更新)."""
         remote_path = remote_path.replace("\\", "/")
-        self.ensure_remote_dir(self._ftp, str(Path(remote_path).parent))
+        self.ensure_remote_dir(str(Path(remote_path).parent))
 
         db_remote_path = "oct/" + remote_path.split("oct/")[1]
         file_status = self.db.get_file_status(db_remote_path)
@@ -115,15 +146,20 @@ class FtpClient:
         if checksum == cs:
             print(f"文件 {local_path} 与远程 {remote_path} 相同，跳过上传。")
             return checksum
-        with Path(local_path).open("rb") as fh:
-            print(f"上传: {local_path} -> {remote_path}")
-            self._ftp.storbinary(f"STOR {remote_path}", fh)
+
+        def upload():
+            # 每次重试都从文件开头重新上传，覆盖中断的部分。
+            with Path(local_path).open("rb") as fh:
+                print(f"上传: {local_path} -> {remote_path}")
+                self._ftp.storbinary(f"STOR {remote_path}", fh)
+
+        self._run_with_retry(f"上传 {remote_path}", upload)
         return checksum
 
     def upload_dir(self, local_dir: Path, remote_dir: str) -> None:
         """递归上传本地目录到远程目录。"""
         remote_dir = remote_dir.replace("\\", "/")
-        self.ensure_remote_dir(self._ftp, remote_dir)
+        self.ensure_remote_dir(remote_dir)
         local_dir = Path(local_dir)
 
         for path in local_dir.iterdir():
