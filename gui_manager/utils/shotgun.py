@@ -238,7 +238,8 @@ def latest_publish(entity: str, task: str, project: str) -> dict | None:
         project (str): 项目名
 
     Returns:
-        dict | None: SG Version, 含 ``sg_path_to_v_folder``, ``sg_path_to_geometry``; 没有发布返回 None
+        dict | None: SG Version, 含 ``sg_path_to_v_folder``, ``sg_path_to_geometry``, ``created_at`` (发布时间);
+            没有发布返回 None
     """
     return FastSg().client.find_one("Version",
         [
@@ -247,7 +248,7 @@ def latest_publish(entity: str, task: str, project: str) -> dict | None:
             ["sg_task", "name_is", task],
             ["sg_version_type", "is", "Publish"],
         ],
-        ["sg_path_to_v_folder", "sg_path_to_geometry"],
+        ["sg_path_to_v_folder", "sg_path_to_geometry", "created_at"],
         order=[{"field_name": "id", "direction": "desc"}],
     )
 

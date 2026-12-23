@@ -3,9 +3,10 @@ import tempfile
 import weakref
 from dataclasses import dataclass
 from functools import lru_cache
+from html import escape
 from pathlib import Path
 
-from PySide6 import QtWidgets
+from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
 
 from components.core import StepComponent, register
@@ -131,6 +132,73 @@ def collect_nemo(name: str, project: str) -> tuple[frozenset[str], tuple[str, ..
     return frozenset(files), tuple(notes)
 
 
+def _is_lay_version_usda(path: Path, shot_root: Path) -> bool:
+    """是否为 {镜头}/lay/{版本目录}/{版本目录}.usda, 如 lay/s990080.lay.rough_layout.v001/s990080.lay.rough_layout.v001.usda."""
+    return path.suffix == ".usda" and path.stem == path.parent.name and path.parent.parent == shot_root / "lay"
+
+
+@lru_cache(maxsize=None)
+def collect_shot(shot: str, project: str, task: str, need_asb: bool, strict: bool) -> tuple[frozenset[str], tuple[str, ...]]:
+    """收集镜头 task 的 SG 最新 Publish: 带版本号目录下的 ma / 拍屏 mov / sound / maya_usd, 按需加 layout 场景.
+
+    用带版本号目录而不是无版本号目录: ma 里 stage 和 sound 写死的是带版本号的路径.
+
+    Args:
+        shot (str): 镜头名
+        project (str): 项目名
+        task (str): SG 任务名, ``rough_layout`` / ``blocking``
+        need_asb (bool): 是否必须带 layout 场景 asb_all.usda / asb_all.no_tex.usda (blk / ani 打开要用)
+        strict (bool): ma / 拍屏 mov 缺失时是否报错; False 时只提示, 有的文件照收 (layout)
+
+    Returns:
+        tuple[frozenset[str], tuple[str, ...]]: (本地文件路径集合, 提示列表)
+
+    Raises:
+        ValueError: 没有发布或版本目录不存在; strict 时 ma / 拍屏 mov 不存在; need_asb 时缺 layout 场景文件
+    """
+    v = latest_publish(shot, task, project)
+    if not v:
+        raise ValueError(f"{shot} 没有 {task} 发布")
+    notes: list[str] = []
+
+    def missing(msg: str):
+        if strict:
+            raise ValueError(msg)
+        notes.append(msg)
+
+    ma = v.get("sg_path_to_geometry")
+    v_dir = Path(ma).parent if ma else Path(v.get("sg_path_to_v_folder") or "")
+    if not v_dir.name or not v_dir.exists():
+        raise ValueError(f"{shot} {task} 的版本目录不存在: {v_dir}")
+    files: set[str] = set()
+    if ma and Path(ma).exists():
+        files.add(ma)
+    else:
+        missing(f"{shot} {task} 的 ma 文件不存在: {ma}")
+    movs = {str(p) for p in (v_dir / "preview").glob("*.mov")}
+    if movs:
+        files |= movs
+    else:
+        missing(f"{shot} {v_dir.name} 没有拍屏 mov")
+    files |= _existing([v_dir / "sound", v_dir / "maya_usd"], notes, v_dir.name)
+
+    if need_asb:
+        root = v_dir.parent.parent
+        asb_all, no_tex = root / "asb" / f"{shot}.asb_all.usda", root / "asb" / f"{shot}.asb_all.no_tex.usda"
+        missing = [p.name for p in (asb_all, no_tex) if not p.exists()]
+        if missing:
+            raise ValueError(f"{shot} 缺少 layout 场景文件: {', '.join(missing)}")
+        files |= {str(asb_all), str(no_tex)}
+        files |= _existing([root / "lay" / f"{shot}.lay.usda"], notes, shot)  # asb_all 引用了它
+        deps, unresolved = usd_deps(str(asb_all))
+        # 镜头目录外的依赖 (场景资产) 全部补齐; 镜头目录下只额外保留 rough_layout 版本 usda,
+        # 即 lay/{版本目录}/{版本目录}.usda: asb_all 经 lay.usda 引用它, 里面只有各资产的 active 开关,
+        # 缺了会报 Could not open asset 警告, 场景被 layout 关掉时也无法还原. 版本目录下的 component 等仍不发
+        files |= {f for f in deps if not Path(f).is_relative_to(root) or _is_lay_version_usda(Path(f), root)}
+        notes += [f"解析不到: {u}" for u in unresolved]  # 与资产同格式, 同一缺失只显示一次
+    return frozenset(files), tuple(notes)
+
+
 @lru_cache(maxsize=None)
 def _picker_dirs(project: str) -> dict[str, str]:
     """列出项目的 MG picker 目录; 目录名有大小写不一致的 (如 JiangLiuEr), 统一按小写建索引.
@@ -182,15 +250,37 @@ def default_path_files(local_paths) -> dict[str, str]:
     return out
 
 
+# 提示按关键字分组排序, 越靠前越重要; 都不匹配的排在 "解析不到" 之前
+_NOTE_ORDER = (
+    ("ma 文件不存在", "没有拍屏 mov", "版本目录不存在", "缺少 layout 场景文件", "镜头文件收集失败"),  # 镜头主文件
+    ("没有 rough_layout", "没有 blocking"),  # 镜头没有发布
+    ("没有 rigging", "没有 rigging_nemo", "没有 model", "发布路径不存在", "没有填版本目录路径"),  # 资产没有发布
+    ("缺少",),  # 缺少 sound / maya_usd / 资产附属文件等
+    ("没有 MG picker", "MG picker 一并跳过"),
+    ("已跳过", "不在 I:/projects 下"),
+)
+
+
+def _note_rank(note: str) -> int:
+    """提示的分组序号, 用于排序: 按 _NOTE_ORDER 的顺序, 未匹配的排倒数第二, "解析不到" 最后."""
+    if "解析不到" in note:  # 场次资产的会带 "(场次资产) " 前缀
+        return len(_NOTE_ORDER) + 1
+    return next((i for i, keys in enumerate(_NOTE_ORDER) if any(k in note for k in keys)), len(_NOTE_ORDER))
+
+
 @register('lay')
 @dataclass
 class LayComponent(StepComponent):
-    """layout 发包: 收集镜头关联的资产 (ASB/ENV 解析 USD 依赖, CH/PROP 收 rig)."""
+    """layout 发包: 收集镜头关联的资产 (ASB/ENV 解析 USD 依赖, CH/PROP 收 rig) + rough_layout 最新发布."""
     step:str = "lay"
     name:str = "Layout"
     color:str = "#14b8a6"
     description:str = "lay环节所需要的资产和layout镜头相关文件"
     order:int = 6
+    # 以下为类属性, 不进 dataclass 字段
+    tasks = ("rough_layout",)  # 镜头文件的候选任务, 多于一个时界面给下拉框, 默认发布时间最新的
+    required = False  # 没有可用的镜头发布时是否拦截; layout 只提示
+    need_asb = False  # 是否必须带 layout 场景 asb_all; layout 直接填入资产, 不需要
 
     def analysis_relies(self):
         """依赖从上传路径反推, 在 analysis_transfer_folders 末尾的 _refresh 里计算."""
@@ -198,6 +288,7 @@ class LayComponent(StepComponent):
     def analysis_transfer_folders(self):
         self.notes, self.errors = [], []
         self._rig_assets, self._nemo_keys, self._nemo_notes = [], [], []
+        self._shot_keys, self._shot_notes, self._shot_errors = [], [], []
         if self.entity_type != 'shot':
             self.errors.append(f'{self.name}发包只支持镜头')
         else:
@@ -223,6 +314,45 @@ class LayComponent(StepComponent):
                     self._add_picker(name, asset_type, entity_root(next(iter(files))))
         if skipped:  # 合并成一条放最后, 避免挤掉缺文件等提示
             self.notes.append(f"已跳过: {', '.join(skipped)}")
+        self._fill_versions()
+
+    def _fill_versions(self):
+        """查 tasks 各自的 SG 最新 Publish, 按发布时间新到旧填入下拉框, 并收集最新的那个."""
+        found = [(t, v) for t in self.tasks if (v := latest_publish(self.entity, t, self.project))]
+        found.sort(key=lambda tv: tv[1]["created_at"], reverse=True)
+        box = self._version_box
+        box.blockSignals(True)  # 填充时不触发切换, 最后统一收集一次
+        box.clear()
+        for t, v in found:
+            version = Path(v.get("sg_path_to_v_folder") or "").name.rsplit(".", 1)[-1]
+            box.addItem(f"{t}  {version}  · {v['created_at']:%Y-%m-%d %H:%M}", t)
+        box.blockSignals(False)
+        self._version_row.setVisible(len(found) > 1)
+        self._use_version(found[0][0] if found else None)
+
+    def _use_version(self, task: str | None):
+        """换成 task 的镜头文件: 先撤掉上一次的镜头文件和提示, 再收集; 问题按 required 记为错误或提示.
+
+        Args:
+            task (str | None): SG 任务名; None 表示 tasks 都没有发布
+        """
+        for k in self._shot_keys:
+            self.transfer_folders.pop(k, None)
+        self._shot_keys, self._shot_notes, self._shot_errors = [], [], []
+        try:
+            if task is None:
+                raise ValueError(f"{self.entity} 没有 {' / '.join(self.tasks)} 发布")
+            files, notes = collect_shot(self.entity, self.project, task, self.need_asb, self.required)
+            self._shot_keys = self._add(files)
+            self._shot_notes = list(notes)
+            # 初始化时可能没收到镜头文件 (默认版本无效), 切到有效版本后要补上镜头的 default_path.json
+            self.gener_default_path()
+        except ValueError as e:
+            (self._shot_errors if self.required else self._shot_notes).append(str(e))
+        except Exception as e:  # SG / 网络盘 / USD 解析等意外异常: 同样记下, 不能让旧文件已撤、新文件没加时检查照样通过
+            (self._shot_errors if self.required else self._shot_notes).append(
+                f"{self.entity} {task} 镜头文件收集失败: {type(e).__name__}: {e}")
+        self._refresh()
 
     def _add_picker(self, name: str, asset_type: str, root: tuple[str, str] | None):
         """把资产的 MG picker 目录加入上传清单, 放到它的 rig 目录下; 道具一般不做 picker, 只提示角色缺失.
@@ -264,9 +394,18 @@ class LayComponent(StepComponent):
         # 本镜头 + 本环节也要授权: 外包要能读自己镜头环节目录 (含 requirements 下手动上传的文件)
         self.rely_assets = sorted({*assets, self.entity})
         self.rely_steps = sorted({*steps, self.step})
-        lines = list(dict.fromkeys(self.errors + self.notes + self._nemo_notes))  # 保序去重
-        self._notes_label.setText('\n'.join(lines[:8]) + (f'\n…等共 {len(lines)} 条, 悬停查看全部' if len(lines) > 8 else ''))
-        self._notes_label.setToolTip('\n'.join(lines))
+        # 会拦截发包的错误标红放前面, 只提示不拦截的标黄; 保序去重, 同一句既是错误又是提示时按错误算
+        errors = list(dict.fromkeys(self._all_errors()))
+        notes = [n for n in dict.fromkeys(self._shot_notes + self.notes + self._nemo_notes) if n not in errors]
+        notes.sort(key=_note_rank)  # 同类放一起, 重要的在前; sort 稳定, 组内保持原顺序
+        lines = [(e, '#dc2626') for e in errors] + [(n, '#ca8a04') for n in notes]
+        spans = [f'<span style="color:{c};">{escape(t)}</span>' for t, c in lines]
+        self._notes_html = '<br>'.join(spans)  # 完整列表, 点击 "查看全部" 时弹窗显示
+        html = '<br>'.join(spans[:8])
+        if len(lines) > 8:
+            html += (f'<br><span style="color:#64748b;">…等共 {len(lines)} 条 (错误 {len(errors)} 条), </span>'
+                     '<a href="all">点击查看全部</a>')
+        self._notes_label.setText(html)
         self._notes_label.setVisible(bool(lines))
 
     def _toggle_nemo(self, checked: bool):
@@ -290,9 +429,26 @@ class LayComponent(StepComponent):
         """不用 core 的实现: 它按资产写死, 镜头会报错且路径不对, 见 ani_collector_plan.md."""
         self.transfer_folders.update(default_path_files(list(self.transfer_folders)))
 
+    def _show_all_notes(self, _link: str = ''):
+        """弹窗显示全部错误 / 提示, 颜色同提示栏, 可滚动、可选中复制."""
+        dialog = QtWidgets.QDialog(self._notes_label)
+        dialog.setWindowTitle(f'{self.entity} · {self.name} 全部提示')
+        dialog.resize(900, 600)
+        view = QtWidgets.QTextBrowser()
+        view.setHtml(self._notes_html)
+        buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(dialog.reject)
+        lay = QtWidgets.QVBoxLayout(dialog)
+        lay.addWidget(view)
+        lay.addWidget(buttons)
+        dialog.exec()
+
+    def _all_errors(self) -> list[str]:
+        return self.errors + self._shot_errors
+
     def check_relies_folders(self):
-        if self.errors:
-            raise ValueError('; '.join(self.errors))
+        if self._all_errors():
+            raise ValueError('; '.join(self._all_errors()))
         super().check_relies_folders()
 
     def extra_ui(self):
@@ -308,9 +464,22 @@ class LayComponent(StepComponent):
         nemo_row.addWidget(nemo_box)
         nemo_row.addWidget(apply_all)
         nemo_row.addStretch(1)
+        # 镜头文件版本下拉框: 只有候选任务多于一个 (blk) 时显示, 在 _fill_versions 里填充
+        self._version_box = QtWidgets.QComboBox()
+        self._version_box.setToolTip('镜头 maya 文件和拍屏取自哪个任务的最新发布, 默认发布时间最新的')
+        self._version_box.currentIndexChanged.connect(lambda i: self._use_version(self._version_box.itemData(i)))
+        self._version_row = QtWidgets.QWidget()
+        version_lay = QtWidgets.QHBoxLayout(self._version_row)
+        version_lay.setContentsMargins(0, 0, 0, 0)
+        version_lay.addWidget(QtWidgets.QLabel('镜头文件来源'))
+        version_lay.addWidget(self._version_box)
+        version_lay.addStretch(1)
+        self._version_row.setVisible(False)
         self._notes_label = QtWidgets.QLabel()
-        self._notes_label.setStyleSheet('color:#dc2626;')
+        self._notes_label.setTextFormat(QtCore.Qt.TextFormat.RichText)  # 错误红 / 提示黄, 见 _refresh
+        self._notes_label.linkActivated.connect(self._show_all_notes)
         self._notes_label.setWordWrap(True)
         self._notes_label.setVisible(False)
         v_lay.addLayout(nemo_row)
+        v_lay.addWidget(self._version_row)
         v_lay.addWidget(self._notes_label)

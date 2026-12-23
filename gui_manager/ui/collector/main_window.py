@@ -554,6 +554,21 @@ class CollectorWindow(QMainWindow):
                 )
                 return
 
+        # 预检: 抓包是逐项授权上传的, 中途某项报错会只发出前面几项; 先全部检查, 有错误一项都不发
+        failed = []
+        for row in self._rows:
+            try:
+                row.component.check_relies_folders()
+            except Exception as exc:
+                failed.append(f"{row.entity} · {row.component.name}：{exc}")
+        if failed:
+            QMessageBox.warning(
+                self,
+                "检查未通过，未开始抓包",
+                f"以下 {len(failed)} 项有错误，修正或移除后再开始（本次一项都没有发出）：\n\n" + "\n".join(failed),
+            )
+            return
+
         # 下拉框可以手动输入, 先确认账号存在, 否则建完组后入组时服务端才报 409 "用户不存在"
         try:
             vendor_names = self.db.get_user_names()
