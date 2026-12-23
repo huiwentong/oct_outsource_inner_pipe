@@ -15,7 +15,7 @@ class TexComponent(StepComponent):
     order: int = 2
 
     def analysis_relies(self):
-        self.rely_steps = ["mod"]
+        self.rely_steps = ["mod", "tex"]
         self.rely_assets = [self.entity]
 
     def analysis_transfer_folders(self):
@@ -26,6 +26,8 @@ class TexComponent(StepComponent):
         }
         steps = self.rely_steps
         for step in steps:
+            if step == "tex":
+                continue
             sg = FastSg().client
             sg_task = mapping[step]
             filters = [

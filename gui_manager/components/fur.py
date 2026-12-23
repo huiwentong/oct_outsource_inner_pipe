@@ -15,7 +15,7 @@ class FurComponent(StepComponent):
     order: int = 4
 
     def analysis_relies(self):
-        self.rely_steps = ["mod"]
+        self.rely_steps = ["mod", "fur"]
         self.rely_assets = [self.entity]
 
     def analysis_transfer_folders(self):
@@ -28,6 +28,8 @@ class FurComponent(StepComponent):
         }
         steps = self.rely_steps
         for step in steps:
+            if step == "fur":
+                continue
             sg = FastSg().client
             sg_task = mapping[step]
             filters = [

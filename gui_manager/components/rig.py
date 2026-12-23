@@ -15,7 +15,7 @@ class RigComponent(StepComponent):
     order: int = 3
 
     def analysis_relies(self):
-        self.rely_steps = ["mod"]
+        self.rely_steps = ["mod", "rig"]
         self.rely_assets = [self.entity]
 
     def analysis_transfer_folders(self):
@@ -26,6 +26,8 @@ class RigComponent(StepComponent):
         }
         steps = self.rely_steps
         for step in steps:
+            if step == "rig":
+                continue
             sg = FastSg().client
             sg_task = mapping[step]
             filters = [
