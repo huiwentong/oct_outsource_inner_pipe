@@ -190,7 +190,11 @@ class StepComponent:
             ))
             ret = add_group2vendor(vender=vendor, groups=groups)
             print(ret)
-        
+
+        # 没有文件传到本实体时 FTP 上就没有这个目录, 外包看不到; 固定建出本行的 requirements 空目录
+        with FtpClient() as ftp:
+            ftp.ensure_remote_dir(self.ftp_tar)
+
         for source, dst in self.transfer_folders.items():
             with FtpClient() as ftp:
                 path_s = Path(source)

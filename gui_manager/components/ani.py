@@ -14,19 +14,19 @@ def _is_lay_version_usda(path: Path, shot_root: Path) -> bool:
 
 
 @lru_cache(maxsize=None)
-def collect_shot(shot: str, project: str) -> tuple[frozenset[str], tuple[str, ...]]:
-    """收集镜头文件: <shot>.asb_all.usda / <shot>.lay.usda 及其依赖, 
-       以及 rough_layout / blocking / animation 的 ma 文件.
+def collect_shot(shot: str, project: str, task: str) -> tuple[frozenset[str], tuple[str, ...]]:
+    """收集镜头文件: <shot>.asb_all.usda / <shot>.lay.usda 及其依赖, 以及上游环节 task 的 ma 文件.
 
     Args:
         shot (str): 镜头名
         project (str): 项目名
+        task (str): 上游任务, 流程 lay -> blk -> ani: blk 拿 rough_layout, ani 拿 blocking
 
     Returns:
         tuple[frozenset[str], tuple[str, ...]]: (本地文件路径集合, 提示列表)
 
     Raises:
-        ValueError: 镜头没有 rough_layout 发布, 或发布记录在但 ma 文件不存在
+        ValueError: 镜头没有 rough_layout / 上游任务发布, 或 ma 文件不存在
     """
     rough = latest_publish(shot, "rough_layout", project)
     if not rough:
@@ -51,14 +51,16 @@ def collect_shot(shot: str, project: str) -> tuple[frozenset[str], tuple[str, ..
     if asb_all_no_tex_usda.exists():
         files.add(str(asb_all_no_tex_usda))
 
-    for task in ("rough_layout", "blocking", "animation"):
-        v = rough if task == "rough_layout" else latest_publish(shot, task, project)
-        if not v:
-            continue  # blocking / animation 可以没有
-        ma = Path(v["sg_path_to_geometry"])
-        files |= _existing([ma], notes, f"{shot} {task}")
-        if (ma.parent / "maya_usd").exists():
-            files.add(str(ma.parent / "maya_usd"))
+    v = rough if task == "rough_layout" else latest_publish(shot, task, project)
+    if not v:
+        raise ValueError(f"{shot} 没有 {task} 发布")
+    ma = v.get("sg_path_to_geometry")
+    if not ma or not Path(ma).exists():  # 上游 ma 是这次发包的主文件, 缺了直接拦住
+        raise ValueError(f"{shot} {task} 的 ma 文件不存在: {ma}")
+    ma = Path(ma)
+    files.add(str(ma))
+    if (ma.parent / "maya_usd").exists():
+        files.add(str(ma.parent / "maya_usd"))
     return frozenset(files), tuple(notes)
 
 
@@ -66,19 +68,32 @@ def collect_shot(shot: str, project: str) -> tuple[frozenset[str], tuple[str, ..
 @register('ani')
 @dataclass
 class AniComponent(LayComponent):
-    """动画发包 (blocking / animation 不区分): layout 的资产 + 镜头文件."""
+    """Animation 发包: layout 的资产 + 镜头文件 + blocking 的 ma."""
     step:str = "ani"
-    name:str = "动画"
+    name:str = "Animation"
     color:str = "#f59e0b"
-    order:int = 7
-    description:str = "这是一个ani的资产"
+    order:int = 8
+    description:str = "ani环节所需要的资产和layout镜头相关文件"
+    task = "blocking"  # 上游任务; 类属性, 不进 dataclass 字段
 
     def _collect(self):
         super()._collect()
         try:
-            files, notes = collect_shot(self.entity, self.project)
-        except ValueError as e:  # 没有 rough_layout 发布或其 ma 文件缺失
+            files, notes = collect_shot(self.entity, self.project, self.task)
+        except ValueError as e:  # 没有 rough_layout / 上游发布或 ma 文件缺失
             self.errors.append(str(e))
             return
         self._add(files)
         self.notes += notes
+
+
+@register('blk')
+@dataclass
+class BlkComponent(AniComponent):
+    """Blocking 发包: layout 的资产 + 镜头文件 + rough_layout 的 ma."""
+    step:str = "blk"
+    name:str = "Blocking"
+    color:str = "#eab308"
+    order:int = 7
+    description:str = "blk环节所需要的资产和layout镜头相关文件"
+    task = "rough_layout"

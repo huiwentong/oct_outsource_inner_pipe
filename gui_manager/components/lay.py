@@ -189,7 +189,7 @@ class LayComponent(StepComponent):
     step:str = "lay"
     name:str = "Layout"
     color:str = "#14b8a6"
-    description:str = "这是一个lay的资产"
+    description:str = "lay环节所需要的资产和layout镜头相关文件"
     order:int = 6
 
     def analysis_relies(self):
@@ -260,7 +260,10 @@ class LayComponent(StepComponent):
         return added
 
     def _refresh(self):
-        self.rely_assets, self.rely_steps = relies(self.transfer_folders.values())
+        assets, steps = relies(self.transfer_folders.values())
+        # 本镜头 + 本环节也要授权: 外包要能读自己镜头环节目录 (含 requirements 下手动上传的文件)
+        self.rely_assets = sorted({*assets, self.entity})
+        self.rely_steps = sorted({*steps, self.step})
         lines = list(dict.fromkeys(self.errors + self.notes + self._nemo_notes))  # 保序去重
         self._notes_label.setText('\n'.join(lines[:8]) + (f'\n…等共 {len(lines)} 条, 悬停查看全部' if len(lines) > 8 else ''))
         self._notes_label.setToolTip('\n'.join(lines))
@@ -299,7 +302,7 @@ class LayComponent(StepComponent):
         self.nemo_box = nemo_box = QtWidgets.QCheckBox('同时收集 nemo 绑定及 data 依赖 (仅角色, 没有 nemo 发布的会跳过)')
         nemo_box.toggled.connect(self._toggle_nemo)
         apply_all = QtWidgets.QPushButton('应用到全部')
-        apply_all.setToolTip('把本行的 nemo 勾选状态同步到所有 Layout / 动画任务')
+        apply_all.setToolTip('把本行的 nemo 勾选状态同步到所有 Layout / Blocking / Animation 任务')
         apply_all.clicked.connect(self._apply_nemo_to_all)
         nemo_row = QtWidgets.QHBoxLayout()
         nemo_row.addWidget(nemo_box)
