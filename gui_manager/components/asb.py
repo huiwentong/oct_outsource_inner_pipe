@@ -37,7 +37,7 @@ class AsbComponent(StepComponent):
     #             self.rely_assets.append(sub_asset_name)
 
     def analysis_relies(self):
-        self.rely_steps = ["mod"]
+        self.rely_steps = ["mod", "asb"]
         self.rely_assets = [self.entity]
 
         sg = FastSg().client
@@ -108,6 +108,8 @@ class AsbComponent(StepComponent):
                 continue
 
             for step in steps:
+                if step == "asb":
+                    continue
                 sg = FastSg().client
                 sg_task = mapping[step]
                 filters = [
