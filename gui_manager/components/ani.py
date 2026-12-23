@@ -7,13 +7,13 @@ from components.lay import LayComponent
 @register('ani')
 @dataclass
 class AniComponent(LayComponent):
-    """Animation 发包: layout 的资产 + blocking 最新发布 + layout 场景, 缺 blocking 或场景文件拦截."""
+    """Animation 发包: layout 的资产 + blocking / animation 最新发布二选一 + layout 场景."""
     step:str = "ani"
     name:str = "Animation"
     color:str = "#f59e0b"
     order:int = 8
     description:str = "ani环节所需要的资产和layout镜头相关文件"
-    tasks = ("blocking",)  # 只认主任务, blocking_a/b/c 不管
+    tasks = ("blocking", "animation")  # 两个都有时界面给下拉框, 默认发布时间最新的; 只认主任务, _a/b/c 不管
     required = True
     need_asb = True
 
