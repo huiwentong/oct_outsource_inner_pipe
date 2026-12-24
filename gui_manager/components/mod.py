@@ -27,6 +27,8 @@ class ModComponent(StepComponent):
         }
         steps = self.rely_steps
         for step in steps:
+            if step == "mod":
+                continue
             sg = FastSg().client
             sg_task = mapping[step]
             filters = [
