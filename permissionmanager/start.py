@@ -151,7 +151,7 @@ def refresh_file_acs():
         [
             'setfacl',
             '-m',
-            'd:u::rwx,d:g::rwx,d:o::--x',
+            'd:u::rwx,d:g::rwx,d:o::r-x',
             '/srv/ftp/oct'
         ],
         check=True,
@@ -206,6 +206,8 @@ def refresh_file_acs():
             )
             
         elif len(parts) == 4:
+            # 更深层的目录和文件由下面的 find 统一处理。
+            dirs.clear()
             step = parts[3]
             if not FTPUserManager.group_exists(step):
                 FTPUserManager.create_group(step, 'auto create')
@@ -225,18 +227,24 @@ def refresh_file_acs():
                     'setfacl',
                     '-d',
                     '-m',
-                    f'g:{step}:r-x,o:--x',
+                    f'g:{step}:r-x,o:r-x',
                     str(path)
                 ],
                 check=True,
             )
-        else:
-            continue
+    # 默认 ACL 不会追溯到已有子目录。保留目录访问 ACL 和已有的 ACL mask。
+    # 新建普通文件通常请求 0666，因此继承 r-x 后得到 r--。
+    # 普通文件仅修复 other 为 --- 和 --x 的情况，跳过符号链接。
+    subprocess.run(
+        [
+            "find", str(base), "-type", "d",
+            "-exec", "setfacl", "-n", "-m", "d:o::r-x", "{}", "+",
+            "-o", "-type", "f", "!", "-perm", "/006",
+            "-exec", "chmod", "o=r", "{}", "+",
+        ],
+        check=True,
+    )
 
-            # ---------------------------------------------------------
-    
-    
-    
     # /srv/ftp/{user}
     #
     # 例如：

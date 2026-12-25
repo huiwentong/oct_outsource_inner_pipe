@@ -667,10 +667,14 @@ class FTPUserManager:
 
         target = str(path_obj)
 
+        # oct 下文件和目录的 other 权限不同，给组授权时保留各自的访问 ACL。
+        internal = path_obj.resolve().is_relative_to("/srv/ftp/oct")
+        group_acl = f"g:{group}:{chmod}"
+        access_acl = group_acl if internal else f"{group_acl},o:--x"
+        cmd = ["setfacl"]
         if recursive:
-            cmd = ["setfacl", "-R", "-m", f"g:{group}:{chmod},o:--x", target]
-        else:
-            cmd = ["setfacl", "-m", f"g:{group}:{chmod},o:--x", target]
+            cmd.append("-R")
+        cmd.extend(["-m", access_acl, target])
 
         subprocess.run(
             cmd,
@@ -691,7 +695,7 @@ class FTPUserManager:
                 "setfacl",
                 "-d",
                 "-m",
-                f"g:{group}:{chmod},o:--x",
+                f"{group_acl},o:r-x" if internal else access_acl,
                 target,
             ]
 
