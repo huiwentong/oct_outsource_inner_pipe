@@ -143,8 +143,41 @@ def acl_has_group(path: Path, group: str) -> bool:
     )
 
 
+def repair_oct_permissions(base: Path):
+    # 前四层由项目、实体和环节组控制，只有环节下的子目录允许 other 列目录。
+    deep_dir = ["-type", "d", "-path", f"{base}/*/*/*/*/*"]
+    wrong_dir = ["(", "!", "-perm", "-005", "-o", "-perm", "/002", ")"]
+    wrong_file = ["-type", "f", "(", "!", "-perm", "-004", "-o", "-perm", "/003", ")"]
+    logger.info("开始修复 %s 历史权限，普通文件 other=r--，环节子目录 other=r-x", base)
+    # 默认 ACL 只影响新建内容。分别修复已有目录和文件，保留命名组及 mask。
+    subprocess.run(
+        [
+            "find", str(base),
+            "(", "-type", "d",
+            "-exec", "setfacl", "-n", "-m", "d:o::r-x", "{}", "+", ")",
+            ",", "(", *deep_dir, *wrong_dir, "-exec", "chmod", "o=rx", "{}", "+", ")",
+            ",", "(", *wrong_file, "-exec", "chmod", "o=r", "{}", "+", ")",
+        ],
+        check=True,
+    )
+    # 等待所有批次结束后再复查，避免在 -exec ... + 执行前读取旧权限。
+    result = subprocess.run(
+        [
+            "find", str(base),
+            "(", *deep_dir, *wrong_dir, "-o", *wrong_file, ")",
+            "-print0", "-quit",
+        ],
+        check=True, stdout=subprocess.PIPE,
+    )
+    if result.stdout:
+        path = os.fsdecode(result.stdout.rstrip(b"\0"))
+        raise RuntimeError(f"FTP 历史权限修复后仍不符合要求：{path!r}")
+    logger.info("%s 历史文件及环节子目录 other 权限复查通过", base)
+
+
 def refresh_file_acs():
     if not os.path.exists('/srv/ftp/oct'):
+        logger.warning("/srv/ftp/oct 不存在，跳过历史权限修复")
         return
     
     subprocess.run(
@@ -232,18 +265,7 @@ def refresh_file_acs():
                 ],
                 check=True,
             )
-    # 默认 ACL 不会追溯到已有子目录。保留目录访问 ACL 和已有的 ACL mask。
-    # 新建普通文件通常请求 0666，因此继承 r-x 后得到 r--。
-    # 普通文件仅修复 other 为 --- 和 --x 的情况，跳过符号链接。
-    subprocess.run(
-        [
-            "find", str(base), "-type", "d",
-            "-exec", "setfacl", "-n", "-m", "d:o::r-x", "{}", "+",
-            "-o", "-type", "f", "!", "-perm", "/006",
-            "-exec", "chmod", "o=r", "{}", "+",
-        ],
-        check=True,
-    )
+    repair_oct_permissions(base)
 
     # /srv/ftp/{user}
     #
