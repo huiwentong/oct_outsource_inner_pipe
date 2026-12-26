@@ -668,7 +668,9 @@ class FTPUserManager:
         target = str(path_obj)
 
         # oct 下文件和目录的 other 权限不同，给组授权时保留各自的访问 ACL。
-        internal = path_obj.resolve().is_relative_to("/srv/ftp/oct")
+        resolved = path_obj.resolve()
+        oct_root = Path("/srv/ftp/oct")
+        internal = resolved.is_relative_to(oct_root)
         group_acl = f"g:{group}:{chmod}"
         access_acl = group_acl if internal else f"{group_acl},o:--x"
         cmd = ["setfacl"]
@@ -691,11 +693,18 @@ class FTPUserManager:
                     f"inherit=True requires a directory: {path}"
                 )
 
+            # 与 versionwatch 一致，仅在 oct/项目/类型/实体/环节 显式设置默认 other。
+            default_acl = access_acl
+            if internal:
+                parts = resolved.relative_to(oct_root).parts
+                if len(parts) == 4 and parts[1] in ("asset", "shot"):
+                    default_acl = f"{group_acl},o:r-x"
+
             default_cmd = [
                 "setfacl",
                 "-d",
                 "-m",
-                f"{group_acl},o:r-x" if internal else access_acl,
+                default_acl,
                 target,
             ]
 
